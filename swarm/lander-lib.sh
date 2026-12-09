@@ -2,6 +2,8 @@
 # Shared library for lander.sh: game run gate, disk guard, licence scan,
 # queue preparation, verification wrapper, and algorithm 4.4 batch splitting.
 
+. "${HERE:-$(cd "$(dirname "$0")" && pwd)}/os.sh"
+
 # With a result, fd 3 holds title.log and fd 4 holds run.txt.
 game_run_decision() {
   if [ "${LANDER_GAME_RUN:-1}" = 0 ]; then
@@ -94,7 +96,7 @@ lander_changed() {
 }
 
 BUS() {
-  [ -n "${SOMMELIER_URL:-}" ] && SOMMELIER_TOKEN_FILE="${SOMMELIER_ORCH_TOKEN:-}" timeout 20 "${SOMMELIER_BIN:-sommelier}" "$@" >/dev/null 2>&1
+  [ -n "${SOMMELIER_URL:-}" ] && SOMMELIER_TOKEN_FILE="${SOMMELIER_ORCH_TOKEN:-}" sw_timeout 20 "${SOMMELIER_BIN:-sommelier}" "$@" >/dev/null 2>&1
 }
 
 lander_disk_free_gb() {
@@ -156,7 +158,7 @@ gpu_crate_tests() {
     gpu_crate_limit=${LANDER_GPU_CRATE_LIMIT:-300}
     gpu_build_limit=600
     [ "$gpu_left" -lt "$gpu_build_limit" ] && gpu_build_limit=$gpu_left
-    timeout "$gpu_build_limit" cargo test --locked --no-run -p "$c" || { echo "GPU CRATE BUILD FAILED OR TOTAL LIMIT EXPIRED: $c; not yet tested: $c $gpu_remaining_after"; return 1; }
+    sw_timeout "$gpu_build_limit" cargo test --locked --no-run -p "$c" || { echo "GPU CRATE BUILD FAILED OR TOTAL LIMIT EXPIRED: $c; not yet tested: $c $gpu_remaining_after"; return 1; }
     gpu_now=$(date +%s)
     gpu_left=$((gpu_total_deadline - gpu_now))
     if [ "$gpu_left" -le 0 ]; then
@@ -165,7 +167,7 @@ gpu_crate_tests() {
     fi
     gpu_test_limit=$gpu_crate_limit
     [ "$gpu_left" -lt "$gpu_test_limit" ] && gpu_test_limit=$gpu_left
-    timeout "$gpu_test_limit" cargo test --locked -p "$c" -- --test-threads=1 || { echo "GPU CRATE TESTS FAILED OR HUNG: $c; not yet tested: $gpu_remaining_after"; return 1; }
+    sw_timeout "$gpu_test_limit" cargo test --locked -p "$c" -- --test-threads=1 || { echo "GPU CRATE TESTS FAILED OR HUNG: $c; not yet tested: $gpu_remaining_after"; return 1; }
     gpu_remaining=$gpu_remaining_after
   done
 }
@@ -332,8 +334,14 @@ lander_download() {
   curl -fs --proto '=http,https' --max-time 300 --max-filesize 536870912 -o "$2" "$1"
 }
 
+# sha256sum (Git Bash, Linux) or shasum -a 256 (macOS). An answer that is not 64 hex digits (a
+# sha256sum on the PATH that is really another digest) is not taken.
 lander_sha256() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+  _sh_h=""
+  command -v sha256sum >/dev/null 2>&1 && _sh_h=$(sha256sum "$1" | cut -d' ' -f1)
+  case $_sh_h in *[!0-9a-f]*|"") _sh_h="" ;; esac
+  [ "${#_sh_h}" = 64 ] || _sh_h=$(shasum -a 256 "$1" | cut -d' ' -f1)
+  printf '%s\n' "$_sh_h"
 }
 
 lander_nohooks_dir() {

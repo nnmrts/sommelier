@@ -19,7 +19,9 @@
 #   SOMMELIER_TITLE_EXE      the executable of the title (required)
 #   SOMMELIER_TITLE_ARGS     arguments for it (optional, split on spaces)
 #   SOMMELIER_TITLE_DIR      working folder of the title, default: the folder of the executable
-#   SOMMELIER_TITLE_PROCESS  image name of the process, default: the file name of the executable
+#   SOMMELIER_TITLE_PROCESS  image name of the process, default: the file name of the executable.
+#                         On macOS and Linux it is a pattern matched against the whole command line
+#                         (pgrep -f), for example 'game[.]exe' for a title that runs under Wine.
 #   SOMMELIER_TITLE_LOG      a log file the title writes, copied to title.log (optional, the console
 #                         output becomes title.log when it is empty). A relative path is taken
 #                         inside the worktree.
@@ -67,7 +69,7 @@ done
 # Window screenshots at least every 30 s unless SHOTS says otherwise.
 [ -z "$SHOTS" ] && SHOTS=$(seq 30 30 $((SECS > 40 ? SECS - 10 : 30)) | tr '\n' ' ')
 
-stop_title() { taskkill //F //IM "$TITLE_PROC" >/dev/null 2>&1; }
+stop_title() { sw_proc_stop "$TITLE_PROC"; }
 
 # The owner of the PC can hold all runs: while the file $SOMMELIER_RUNS/.pause exists no run starts
 # (a run that is already going finishes). In gentle mode (see GENTLE above) the title runs at
@@ -98,12 +100,12 @@ mkdir -p "$OUT"
 SOMMELIER_RUN_ID=$(basename "$OUT")
 SOMMELIER_RUN_SHA=$(git -C "$WT" rev-parse HEAD 2>/dev/null || echo "")
 if [ -n "${SOMMELIER_URL:-}" ] && command -v "${SOMMELIER_BIN:-sommelier}" >/dev/null 2>&1; then
-  SOMMELIER_TOKEN_FILE="${SOMMELIER_ORCH_TOKEN:-${SOMMELIER_TOKEN_FILE:-}}" timeout 15 "${SOMMELIER_BIN:-sommelier}" run register --run-id "$SOMMELIER_RUN_ID" --sha "$SOMMELIER_RUN_SHA" --label "$LABEL" >/dev/null 2>&1 || true
+  SOMMELIER_TOKEN_FILE="${SOMMELIER_ORCH_TOKEN:-${SOMMELIER_TOKEN_FILE:-}}" sw_timeout 15 "${SOMMELIER_BIN:-sommelier}" run register --run-id "$SOMMELIER_RUN_ID" --sha "$SOMMELIER_RUN_SHA" --label "$LABEL" >/dev/null 2>&1 || true
 fi
 stop_title
 # The process of the run before may still hold files for a moment.
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  tasklist 2>/dev/null | grep -qi -F "$TITLE_PROC" || break
+  sw_proc_running "$TITLE_PROC" || break
   sleep 1
 done
 sleep 3
@@ -112,7 +114,7 @@ case "$GENTLE" in
   1) export SOMMELIER_GENTLE=1 ;;
   0) export SOMMELIER_GENTLE=0 ;;
   *)
-    busy=$(tasklist 2>/dev/null | grep -a -i -o -E '^(cargo|rustc|link|dxc|clippy-driver|cargo-clippy)\.exe' | sort -u | tr '\n' ' ')
+    busy=$(sw_build_tools)
     GENTLE_WHY=; [ -n "$busy" ] && GENTLE_WHY="running: $busy"
     for sf in $SOMMELIER_RUNS/gemini/state/*; do
       [ -f "$sf" ] || continue
@@ -137,14 +139,22 @@ start=$(date +%s)
 shot_at=$((SECS > 8 ? SECS - 4 : SECS / 2))
 shot_done=0
 gentle_done=0
+# Windows: the window of the title (shot.ps1). macOS: the whole screen (screencapture, which needs the
+# Screen Recording permission for the terminal or it saves only the desktop). Elsewhere: none.
 shot() {  # <png> <txt>
-  timeout 25 powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$HERE/shot.ps1")" -Process "${TITLE_PROC%.exe}" -Out "$(cygpath -w "$1")" > "$2" 2>&1
+  case $SW_OS in
+    windows) sw_timeout 25 powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$HERE/shot.ps1")" -Process "${TITLE_PROC%.exe}" -Out "$(cygpath -w "$1")" > "$2" 2>&1 ;;
+    macos)
+      if sw_timeout 25 screencapture -x "$1" > "$2" 2>&1 && [ -s "$1" ]; then echo "shot: the whole screen (screencapture)" >> "$2"
+      else echo "shot: screencapture failed" >> "$2"; fi ;;
+    *) echo "shot: no screenshot tool on this system" > "$2" ;;
+  esac
 }
 while :; do
   now=$(( $(date +%s) - start ))
   if [ $gentle_done -eq 0 ] && [ $now -ge 3 ] && [ "${SOMMELIER_GENTLE:-0}" = 1 ]; then
-    powershell -NoProfile -Command "Get-Process '${TITLE_PROC%.exe}' -ErrorAction SilentlyContinue | ForEach-Object { \$_.PriorityClass = 'BelowNormal' }" >/dev/null 2>&1
-    echo "gentle: the PowerShell fallback lowered the CPU priority too (for titles without gentle mode)" >> "$OUT/run.txt"
+    sw_proc_lower "$TITLE_PROC"
+    echo "gentle: the fallback lowered the CPU priority too (for titles without gentle mode)" >> "$OUT/run.txt"
     gentle_done=1
   fi
   if [ $shot_done -eq 0 ] && [ $now -ge $shot_at ]; then
@@ -158,7 +168,7 @@ while :; do
   done
   [ $now -ge "$SECS" ] && break
   # The title ended by itself (after its first 20 s, in which it may not be up yet).
-  if [ $now -ge 20 ] && ! tasklist //FI "IMAGENAME eq $TITLE_PROC" 2>/dev/null | grep -qi -F "$TITLE_PROC"; then echo "ended by itself after $now s" >> "$OUT/run.txt"; break; fi
+  if [ $now -ge 20 ] && ! sw_proc_running "$TITLE_PROC"; then echo "ended by itself after $now s" >> "$OUT/run.txt"; break; fi
   sleep 1
 done
 stop_title
@@ -180,5 +190,5 @@ probe=$(last 'present probe: frame [0-9]* (thread')
 if [ -n "${SOMMELIER_URL:-}" ] && command -v "${SOMMELIER_BIN:-sommelier}" >/dev/null 2>&1; then
   _run_outcome=pass
   grep -aqE 'Removing Device|UNHANDLED' "$LOG" 2>/dev/null && _run_outcome=fail
-  SOMMELIER_TOKEN_FILE="${SOMMELIER_ORCH_TOKEN:-${SOMMELIER_TOKEN_FILE:-}}" timeout 15 "${SOMMELIER_BIN:-sommelier}" run result "$SOMMELIER_RUN_ID" --outcome "$_run_outcome" --sha "$SOMMELIER_RUN_SHA" --label "$LABEL" >/dev/null 2>&1 || true
+  SOMMELIER_TOKEN_FILE="${SOMMELIER_ORCH_TOKEN:-${SOMMELIER_TOKEN_FILE:-}}" sw_timeout 15 "${SOMMELIER_BIN:-sommelier}" run result "$SOMMELIER_RUN_ID" --outcome "$_run_outcome" --sha "$SOMMELIER_RUN_SHA" --label "$LABEL" >/dev/null 2>&1 || true
 fi

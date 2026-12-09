@@ -92,7 +92,7 @@ while :; do
   if [ -d "$SW/.integrate.lock" ]; then
     owner=$(cat "$SW/.integrate.lock/pid" 2>/dev/null)
     if [ -z "$owner" ] || ! kill -0 "$owner" 2>/dev/null; then
-      age=$(( $(date +%s) - $(stat -c %Y "$SW/.integrate.lock") ))
+      age=$(( $(date +%s) - $(sw_mtime "$SW/.integrate.lock") ))
       [ -n "$owner" ] || [ "$age" -gt 3600 ] && { rm -rf "$SW/.integrate.lock"; say "removed a landing lock whose owner is gone"; }
     fi
   fi

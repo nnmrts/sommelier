@@ -5,7 +5,7 @@
 # Every setting is read from the environment first, so put your own values in your shell profile
 # (or in the environment of the process that starts the script). Paths are written with forward
 # slashes, a Windows drive as C:/folder, because the scripts run under Git Bash and hand the same
-# text to Windows programs.
+# text to Windows programs. On macOS (or Linux) they run under /bin/sh; os.sh hides the differences.
 #
 #   SOMMELIER_REPOS     the folder that holds the clone and all worktrees        parent of this checkout
 #   SOMMELIER_CLONE     the main clone of the project, worktrees are made from it   $SOMMELIER_REPOS/project
@@ -30,7 +30,7 @@
 #   SOMMELIER_LOCAL     the hub's local address, used when SOMMELIER_HUB_HOST=1     http://127.0.0.1:7300
 #   SOMMELIER_UI        the dashboard folder of the hub                          <this checkout>/bus/ui
 #   SOMMELIER_TUNNEL_CMD  tunnel command the watchdog keeps up, e.g. `cloudflared tunnel run hub` or `ngrok http 7300`   none
-#   SOMMELIER_BIN       the sommelier program bus-listen.sh runs                    $SOMMELIER_DATA/bin/sommelier.exe if it exists, else sommelier
+#   SOMMELIER_BIN       the sommelier program bus-listen.sh runs                    $SOMMELIER_DATA/bin/sommelier.exe (or bin/sommelier) if it exists, else sommelier
 #   SOMMELIER_ROSTER    roster file of the orchestrator's own agent rows         $SOMMELIER_DATA/roster.tsv
 #   SOMMELIER_QUOTAS    quota return times, tab separated: who, what, gone, back, note   $SOMMELIER_DATA/quotas.tsv
 #
@@ -38,6 +38,7 @@
 # hand it to the `sommelier` client for their own calls, so the agents they start never inherit it.
 
 _sw_here=${HERE:-$(cd "$(dirname "$0")" && pwd)}
+. "$_sw_here/os.sh"
 _sw_m() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 _sw_top=$(_sw_m "$(cd "$_sw_here/.." && pwd)")
 
@@ -55,7 +56,9 @@ SOMMELIER_REPOS=$(_sw_m "${SOMMELIER_REPOS:-$(dirname "$_sw_top")}")
 : "${SOMMELIER_ORCH_TOKEN:=$SOMMELIER_DATA/orchestrator.token}"
 : "${SOMMELIER_HUB_HOST:=0}" "${SOMMELIER_LOCAL:=http://127.0.0.1:7300}" "${SOMMELIER_UI:=$_sw_top/bus/ui}" "${SOMMELIER_TUNNEL_CMD:=}"
 if [ -z "${SOMMELIER_BIN:-}" ]; then
-  if [ -x "$SOMMELIER_DATA/bin/sommelier.exe" ]; then SOMMELIER_BIN=$SOMMELIER_DATA/bin/sommelier.exe; else SOMMELIER_BIN=sommelier; fi
+  if [ -x "$SOMMELIER_DATA/bin/sommelier.exe" ]; then SOMMELIER_BIN=$SOMMELIER_DATA/bin/sommelier.exe
+  elif [ -x "$SOMMELIER_DATA/bin/sommelier" ]; then SOMMELIER_BIN=$SOMMELIER_DATA/bin/sommelier
+  else SOMMELIER_BIN=sommelier; fi
 fi
 : "${SOMMELIER_ROSTER:=$SOMMELIER_DATA/roster.tsv}" "${SOMMELIER_QUOTAS:=$SOMMELIER_DATA/quotas.tsv}"
 export SOMMELIER_ROSTER SOMMELIER_QUOTAS SOMMELIER_BIN

@@ -608,20 +608,22 @@ lander_land_or_split() {
     return 0
   fi
 
+  # The two parts go to the positional parameters: the variables of this shell are global, so the
+  # first call, when it splits again, would overwrite a variable that holds the second part.
   if [ -n "${VERIFY_FAILING_CRATE:-}" ]; then
     lander_find_crate_culprits "$VERIFY_FAILING_CRATE" "$_rebased"
     if [ "$(lander_count_words "$CULPRIT_S")" = 1 ] && [ -n "$CULPRIT_REST" ]; then
-      lander_land_or_split "$CULPRIT_REST" 0
-      lander_land_or_split "$CULPRIT_S" 0
+      set -- "$CULPRIT_REST" "$CULPRIT_S"
+      lander_land_or_split "$1" 0
+      lander_land_or_split "$2" 0
       return 0
     fi
   fi
 
   lander_split_halves "$_rebased"
-  _left=$SPLIT_LEFT
-  _right=$SPLIT_RIGHT
-  lander_land_or_split "$_left" 0
-  lander_land_or_split "$_right" 0
+  set -- "$SPLIT_LEFT" "$SPLIT_RIGHT"
+  lander_land_or_split "$1" 0
+  lander_land_or_split "$2" 0
   return 0
 }
 

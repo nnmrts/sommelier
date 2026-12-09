@@ -173,6 +173,19 @@ _main_files=$(git -C "$WT" ls-tree --name-only upstream/main)
 assert_eq "$(printf '%s\n' "$_main_files" | grep -cE '^f(1|2|4)\.txt$')" "3" "t1: 3 good branches landed on main"
 assert_eq "$(printf '%s\n' "$_main_files" | grep -c '^BAD\.txt$')" "0" "t1: bad branch did not land on main"
 
+# --- Test 1b: the bad branch in the first half: the second half is still tested and lands ---
+setup_env t1b
+make_branch b1 "f1.txt" "ok1"
+make_branch b2 "BAD.txt" "bad"
+make_branch b3 "f3.txt" "ok3"
+make_branch b4 "f4.txt" "ok4"
+printf 'origin/b1\norigin/b2\norigin/b3\norigin/b4\n' >> "$Q"
+batch
+assert_eq "$(cat "$VERIFY_COUNT_FILE")" "5" "t1b: batch, first half, b1, b2 and the second half are verified once each"
+assert_eq "$(grep -c '^origin/b2$' "$RUNS/landing.failed")" "1" "t1b: b2 is in landing.failed once"
+git -C "$WT" fetch -q upstream
+assert_eq "$(git -C "$WT" ls-tree --name-only upstream/main | grep -cE '^f(1|3|4)\.txt$')" "3" "t1b: b1, b3 and b4 landed on main"
+
 # --- Test 2: Same ref and sha queued twice lands once ---
 setup_env t2
 make_branch dup "dup.txt" "one"

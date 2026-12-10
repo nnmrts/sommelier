@@ -494,13 +494,19 @@ excerpt is at most 2048 bytes and the whole report as JSON at most 4096 bytes. A
 **Only the hub writes `report/` and `runorder/` facts.** The tables are projected only from FACT messages of the
 hub (role `hub`), so a FACT of a client in the log changes nothing, and a replay of the log gives the same
 tables. `/api/state` keeps `matrix` and gains `run_orders`, the open orders with the number of their reports. Each
-row of `matrix` has `reports` (members), `with_block` (how many of them had a block) and `counted_by: "block"`.
+row of `matrix` has `reports` (members), `with_block` (how many of them had a block), `by_owner` (how many came
+from the owner) and `counted_by` (`"owner"` when the owner's report decided the cell, else `"block"`).
 `matrix_blocks` is `{"kept":bool,"text"}`. It says whether the front door keeps address blocks. No block and no
 member is ever named.
 
 **A report without a block is a hint.** When the front door knew no block of the sender, the report is taken, shown
 in the matrix as `hint_works` or `hint_fails`, and never counts toward a quorum, a stamp or a regression. A hub
-whose door keeps no blocks (`door.keep_days` is 0, the default) therefore settles nothing.
+whose door keeps no blocks (`door.keep_days` is 0, the default) therefore settles nothing from members.
+
+**The owner's own report settles alone.** A report sent with the orchestrator token carries the ref `by:owner`;
+the hub keeps it in `REPORT_OWNER`. In its machine class the newest such report that is not inconclusive decides
+the cell (`works` or `fails`) without a quorum and without a block, and so the feature states built on it. Member
+reports in the same class still count only through the quorum.
 
 **The tick** settles an order when the reports of one machine class agree at `wanted` independent owners
 (distinct members in distinct address blocks, the block each report arrived with), closes an order older than `test.order_ttl_secs`, and raises one

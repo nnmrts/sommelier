@@ -246,6 +246,10 @@ export type MatrixCell = {
   outcome: "works" | "broken" | "flaky" | "pending";
   reports: number;
   quorum: number;
+  /** "owner": the owner's own report settled it; "block": the member quorum. */
+  countedBy: "owner" | "block";
+  /** How many of the reports are the owner's. */
+  byOwner: number;
   build: string;
   channel?: string;
 };

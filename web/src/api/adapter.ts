@@ -820,6 +820,8 @@ export function adaptApiState(raw: ApiStateSnapshot): FactorySnapshot {
       outcome,
       reports: num(c, "reports", 0),
       quorum: num(c, "quorum", 3),
+      countedBy: str(c, "counted_by") === "owner" ? "owner" : "block",
+      byOwner: num(c, "by_owner", 0),
       build: str(c, "build").slice(0, 7),
       channel: str(c, "channel") || undefined,
     };

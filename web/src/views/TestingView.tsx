@@ -349,7 +349,9 @@ export default function TestingView({
                 },
                 { label: "Scenario", value: activeCell.scenario ?? "All scenarios in profile" },
                 { label: "Reports", value: activeCell.reports },
-                { label: "Quorum threshold", value: activeCell.quorum },
+                activeCell.countedBy === "owner"
+                  ? { label: "Settled by", value: "the owner's own report" }
+                  : { label: "Quorum threshold", value: activeCell.quorum },
                 { label: "Build", value: <CodeChip small>{activeCell.build}</CodeChip> },
                 ...(activeCell.channel ? [{ label: "Channel", value: activeCell.channel }] : []),
               ]}

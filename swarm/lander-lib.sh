@@ -144,8 +144,9 @@ lander_licence_marker_scan() {
 gpu_crate_tests() {
   gpu_started=$(date +%s)
   gpu_total_deadline=$((gpu_started + LANDER_GPU_TOTAL))
-  gpu_remaining="$GPU_CRATES"
-  for c in $GPU_CRATES; do
+  gpu_list=${GPU_TEST_CRATES-$GPU_CRATES}
+  gpu_remaining="$gpu_list"
+  for c in $gpu_list; do
     gpu_now=$(date +%s)
     gpu_left=$((gpu_total_deadline - gpu_now))
     if [ "$gpu_left" -le 0 ]; then
@@ -213,6 +214,36 @@ game_run_check() (
   fi
 )
 
+# Sets BUILD_ARGS, TEST_ARGS and GPU_TEST_CRATES for lander_verify, and AFF_FP to the file of
+# fingerprints to remember when the batch passes. By default the whole workspace. With
+# SOMMELIER_AFFECTED_ONLY=1, only crates that the batch ($base...$tip) can affect and that have not
+# passed with the same code before (affected-crates.py); SOMMELIER_CRATE_EXTRA names files outside a
+# crate's folder that it reads ("crate=path ..."). Any problem there tests the whole workspace.
+lander_affected_crates() {
+  AFF_FP="$LOG.fingerprints"
+  : > "$AFF_FP"
+  BUILD_ARGS="--workspace"
+  TEST_ARGS="--workspace $GPU_EXCLUDE"
+  GPU_TEST_CRATES=$GPU_CRATES
+  [ "${SOMMELIER_AFFECTED_ONLY:-0}" = 1 ] || return 0
+  if lander_changed "$base...$tip" > "$LOG.changed" &&
+     _aff=$(python3 "${HERE:-$(dirname "$0")}/affected-crates.py" "$LOG.changed" "$RUNS/test-pass.cache" \
+       "$GPU_CRATES" "${SOMMELIER_CRATE_EXTRA:-}" "$AFF_FP" 2>>"$_vlog"); then
+    _t=$(printf '%s\n' "$_aff" | sed -n 's/^test: *//p')
+    _g=$(printf '%s\n' "$_aff" | sed -n 's/^gpu: *//p')
+    _c=$(printf '%s\n' "$_aff" | sed -n 's/^cached: *//p')
+    echo "== affected crates: test ${_t:-none}; GPU ${_g:-none}; passed before with the same code: ${_c:-none}" >> "$_vlog"
+    TEST_ARGS=""
+    for _x in $_t; do TEST_ARGS="$TEST_ARGS -p $_x"; done
+    BUILD_ARGS=$TEST_ARGS
+    for _x in $_g; do BUILD_ARGS="$BUILD_ARGS -p $_x"; done
+    GPU_TEST_CRATES=$_g
+  else
+    : > "$AFF_FP"
+    echo "== affected crates: could not work them out, testing the whole workspace" >> "$_vlog"
+  fi
+}
+
 lander_verify() {
   _refs=$1
   _vlog="$LOG.step"
@@ -223,15 +254,19 @@ lander_verify() {
   export RUN_FOLDER_FILE
 
   echo "== verify: $_refs" >> "$_vlog"
+  lander_affected_crates
   # Everything that needs no GPU runs first, without the game lock: the repository check, the
   # test build and clippy. Only the test run itself holds the lock, so game runs wait minutes less.
+  # shellcheck disable=SC2086
   ( export CARGO_BUILD_JOBS=12 &&
     { [ -z "${SOMMELIER_REPO_CHECK:-}" ] || { echo "== repo-check" >>"$_vlog"; sh -c "$SOMMELIER_REPO_CHECK" >>"$_vlog" 2>&1; } || exit 11; } &&
-    { echo "== test build" >>"$_vlog"; cargo test --workspace --locked --no-run >>"$_vlog" 2>&1 || exit 12; } &&
-    { echo "== test (crates that need no GPU, without the game lock)" >>"$_vlog"; cargo test --workspace --locked $GPU_EXCLUDE >>"$_vlog" 2>&1 || exit 12; } &&
-    { echo "== clippy" >>"$_vlog"; cargo clippy --workspace --all-targets --locked -- -D warnings >>"$_vlog" 2>&1 || exit 13; } )
+    if [ -z "$BUILD_ARGS" ]; then echo "== test build, tests and clippy: no crate to test" >>"$_vlog"; else
+    { echo "== test build" >>"$_vlog"; cargo test $BUILD_ARGS --locked --no-run >>"$_vlog" 2>&1 || exit 12; } &&
+    { [ -z "$TEST_ARGS" ] || { echo "== test (crates that need no GPU, without the game lock)" >>"$_vlog"; cargo test $TEST_ARGS --locked >>"$_vlog" 2>&1; } || exit 12; } &&
+    { echo "== clippy" >>"$_vlog"; cargo clippy $BUILD_ARGS --all-targets --locked -- -D warnings >>"$_vlog" 2>&1 || exit 13; }
+    fi )
   VERIFY_CODE=$?
-  if [ "$VERIFY_CODE" = 0 ]; then
+  if [ "$VERIFY_CODE" = 0 ] && [ -n "$GPU_TEST_CRATES" ]; then
     until mkdir "$RUNS/.lock" 2>/dev/null; do
       owner=$(cat "$RUNS/.lock/pid" 2>/dev/null)
       [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null && rm -rf "$RUNS/.lock"
@@ -241,6 +276,9 @@ lander_verify() {
     ( export CARGO_BUILD_JOBS=12 && echo "== test (GPU crates, under the game lock)" >>"$_vlog" && gpu_crate_tests >>"$_vlog" 2>&1 ) || VERIFY_CODE=12
     rm -rf "$RUNS/.lock"
   fi
+  # Crates that passed tests and clippy are remembered by fingerprint, so the same code is not
+  # tested again (only filled with SOMMELIER_AFFECTED_ONLY=1).
+  [ "$VERIFY_CODE" = 0 ] && cat "$AFF_FP" >> "$RUNS/test-pass.cache" 2>/dev/null
   if [ "$VERIFY_CODE" = 0 ]; then
     game_run_check >>"$_vlog" 2>&1 || VERIFY_CODE=14
     LAST_RUN_FOLDER=$(cat "$RUN_FOLDER_FILE" 2>/dev/null || true)
@@ -692,7 +730,12 @@ batch() {
       continue
     fi
 
-    if ! lander_licence_marker_scan "$base" "$gref"; then
+    # The owner may release one exact branch state from the licence scan (a GPL repo taking credited
+    # GPL code): a line "<ref> <sha>" in landing.licence-ok, the same form as landing.approved.
+    if grep -qxF "$ref $sha" "$RUNS/landing.licence-ok" 2>/dev/null ||
+       grep -qxF "$ref $full_sha" "$RUNS/landing.licence-ok" 2>/dev/null; then
+      say "licence scan skipped for $(lander_safe_ref "$ref") at $sha (owner release in landing.licence-ok)"
+    elif ! lander_licence_marker_scan "$base" "$gref"; then
       echo "$ref" >> "$RUNS/landing.failed"
       say "FAILED at clean-room (licence marker) for: $(lander_safe_ref "$ref") (log $LOG)"
       continue

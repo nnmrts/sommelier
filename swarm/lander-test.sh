@@ -258,6 +258,18 @@ assert_file_has "$RUNS/landing.failed" "^origin/lic1$" "t6: licence marker puts 
 assert_file_has "$FIND" "clean-room" "t6: licence marker reports clean-room"
 assert_eq "$(cat "$VERIFY_COUNT_FILE")" "0" "t6: licence marker fails before verify"
 
+# --- Test 6b: an owner release in landing.licence-ok skips the scan for that exact state only ---
+setup_env t6b
+make_branch lic2 "src/credited.rs" "// Ported from a project under GPL-3.0-or-later"
+sha=$(git -C "$WT" rev-parse --short origin/lic2)
+printf 'origin/lic2 %s\n' "$sha" >> "$RUNS/landing.licence-ok"
+make_branch lic3 "src/other.rs" "// SPDX-License-Identifier: GPL-2.0-only"
+printf 'origin/lic2\norigin/lic3\n' >> "$Q"
+batch
+assert_file_has "$FIND" "licence scan skipped for origin/lic2" "t6b: released state skips the scan"
+assert_file_has "$FIND" "LANDED as .* on main: origin/lic2" "t6b: released state lands"
+assert_file_has "$RUNS/landing.failed" "^origin/lic3$" "t6b: an unreleased branch is still scanned"
+
 # --- Test 7: the post-land hook (LANDER_POST_LAND_HOOK) is called when set ---
 setup_env t7
 _hook="$TMP/t7/post-land.sh"
@@ -530,6 +542,22 @@ batch
 assert_file_has "$FIND" "CONFLICT: origin/c2" "t18: the conflict is announced"
 assert_file_not_has "$FIND" "CONFLICTPATH" "t18: the conflicting path is not in the wake file"
 assert_file_has "$RUNS/lander.log" "files: .*CONFLICTPATH" "t18: the conflicting path is in the log"
+
+# --- Test 19: which crates a batch tests ---
+_save_log=${LOG:-}; _save_runs=${RUNS:-}
+LOG="$TMP/aff.log"; RUNS="$TMP"; _vlog="$TMP/aff.vlog"; : > "$_vlog"
+unset SOMMELIER_AFFECTED_ONLY
+lander_affected_crates
+assert_eq "$BUILD_ARGS" "--workspace" "t19: the whole workspace by default"
+assert_eq "$GPU_TEST_CRATES" "$GPU_CRATES" "t19: every GPU crate by default"
+export SOMMELIER_AFFECTED_ONLY=1
+_save_here=$HERE; HERE="$TMP/no-helper-here"
+base=nope; tip=nope
+lander_affected_crates
+assert_eq "$BUILD_ARGS" "--workspace" "t19: a failing choice tests the whole workspace"
+assert_file_has "$_vlog" "could not work them out" "t19: the fallback is logged"
+assert_eq "$(wc -c < "$AFF_FP" | tr -d ' ')" "0" "t19: nothing to remember after a fallback"
+HERE=$_save_here; unset SOMMELIER_AFFECTED_ONLY; LOG=$_save_log; RUNS=$_save_runs
 
 # --- Test 16: LANDER_DRY=1 shows the new cases, and sh -n passes on all three scripts ---
 LANDER_DRY=1 sh "$HERE/lander.sh" > "$TMP/dry.out"

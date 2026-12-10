@@ -246,7 +246,7 @@ fn machine_class_uses_probe_and_override() {
     assert_eq!(m.gpu, "rtx 3070");
     assert_eq!(m.gpu_memory_mb, 8192);
     assert!(m.memory_mb > 0, "memory comes from sysinfo");
-    assert!(m.os == "windows" || m.os == "linux");
+    assert!(sommelier::report::types::OSES.contains(&m.os.as_str()), "os {}", m.os);
     assert_eq!(m.gpu, m.gpu.to_lowercase());
 
     let m = machine_class_with(&probe, Some("My Custom GPU 9000"));

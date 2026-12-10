@@ -54,6 +54,7 @@ fn view(member: &str, block: Option<&str>, outcome: Outcome, at: u64) -> ReportV
         block: block.map(str::to_string),
         outcome,
         at,
+        owner: false,
     }
 }
 
@@ -954,4 +955,33 @@ fn matrix_without_blocks_shows_hints_and_says_why() {
     assert_eq!(state["matrix_blocks"]["kept"], false);
     let lines = sommelier::report::status_lines(store.connection());
     assert!(lines.iter().any(|l| l.contains("keeps no address blocks")));
+}
+
+#[test]
+fn the_owners_report_settles_a_cell_alone() {
+    let rules = QuorumRules::default();
+    let owner = |outcome, at| ReportView { owner: true, ..view("orch", None, outcome, at) };
+    // Without a block and without a quorum.
+    let c = cell(&[owner(Outcome::Works, 10)], &rules);
+    assert_eq!(c.state, CellState::Works);
+    assert_eq!(c.need_more, 0);
+    // The newest owner report decides, whatever the members say.
+    let c = cell(
+        &[
+            owner(Outcome::Works, 10),
+            owner(Outcome::Fails, 20),
+            view("a", Some("b1"), Outcome::Works, 30),
+            view("b", Some("b2"), Outcome::Works, 30),
+            view("c", Some("b3"), Outcome::Works, 30),
+        ],
+        &rules,
+    );
+    assert_eq!(c.state, CellState::Fails);
+    assert_eq!(c.works, 3);
+    // An inconclusive owner report says nothing: members alone stay a hint.
+    let c = cell(
+        &[owner(Outcome::Inconclusive, 40), view("a", None, Outcome::Works, 30)],
+        &rules,
+    );
+    assert_eq!(c.state, CellState::HintWorks);
 }

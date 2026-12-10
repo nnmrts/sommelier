@@ -1126,10 +1126,45 @@ async fn a_lander_posts_mac_reports_and_metrics_with_its_token() {
     client::request_ok(&hub.orch(), json!({"op": "report.send", "report": r}))
         .await
         .unwrap();
-    let state = state(&hub).await;
-    let cell = &state["matrix"][0];
+    let st = state(&hub).await;
+    let cell = &st["matrix"][0];
     assert_eq!(cell["profile"], "dock_trees");
     assert_eq!(cell["machine_key"], "macos/apple m 4 macos 26");
+    // The owner's report settles the cell alone, without a block or a quorum.
+    assert_eq!(cell["state"], "works");
+    assert_eq!(cell["by_owner"], 1);
+    // A member's report on another Mac class is its own row and stays a hint.
+    let order2 = client::request_ok(
+        &hub.orch(),
+        json!({"op": "test.order", "build": B1, "channel": "main", "profile": "dock_trees",
+               "scenario": "suite", "needs": {"gpu": "m2"}}),
+    )
+    .await
+    .unwrap();
+    let id2 = order2["id"].as_str().unwrap().to_owned();
+    let m2 = machine("macos", "apple m2 macos 26");
+    let v = client::request_ok(
+        &hub.alice(),
+        json!({"op": "test.next", "machine": m2, "profiles": ["dock_trees"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(v["order"]["id"], id2.as_str());
+    let mut r2 = report_for(&hub.order(&id2), "alice", Outcome::Works);
+    r2.machine = serde_json::from_value(m2).unwrap();
+    client::request_ok(&hub.alice(), json!({"op": "report.send", "report": r2}))
+        .await
+        .unwrap();
+    let st = state(&hub).await;
+    let member_cell = st["matrix"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["machine_key"] == "macos/apple m 2 macos 26")
+        .cloned()
+        .expect("the member's row");
+    assert_eq!(member_cell["state"], "hint_works");
+    assert_eq!(member_cell["by_owner"], 0);
 
     // Metrics: the orchestrator only, judged by the rules file of the data folder.
     std::fs::write(
@@ -1142,8 +1177,8 @@ async fn a_lander_posts_mac_reports_and_metrics_with_its_token() {
     assert!(refused(&hub.alice(), body.clone()).await.contains("orchestrator"));
     client::request_ok(&hub.orch(), body).await.unwrap();
     assert_eq!(hub.facts("metric/").len(), 1);
-    let state = state(&hub).await;
-    let checks = state["regress"]["checks"].as_array().unwrap();
+    let st = state(&hub).await;
+    let checks = st["regress"]["checks"].as_array().unwrap();
     let check = checks.iter().find(|c| c["metric"] == "spikes").expect("a check");
     assert_eq!(check["status"], "baseline_good");
     assert_eq!(check["machine_class"], "m4-macos26");

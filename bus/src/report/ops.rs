@@ -450,7 +450,12 @@ fn send(
             ));
         }
     }
-    let id = match ctx.emit(hub_fact(format!("report/{}", report.run), line, ctx.now_ms)) {
+    let mut fact = hub_fact(format!("report/{}", report.run), line, ctx.now_ms);
+    // The owner's own run settles its cell alone (quorum::cell).
+    if ctx.caller.role == Role::Orchestrator {
+        fact.refs.push(super::OWNER_REF.into());
+    }
+    let id = match ctx.emit(fact) {
         Ok(id) => id,
         Err(e) => {
             let _ = side.release(&member, &order.id, &key, handed_at);
@@ -556,6 +561,7 @@ fn view(r: &super::ReportRow, blocks: &BTreeMap<(String, String), String>) -> Op
         block: blocks.get(&(r.run.clone(), r.member.clone())).cloned(),
         outcome: outcome_of(&r.outcome)?,
         at: r.at,
+        owner: r.owner,
     })
 }
 

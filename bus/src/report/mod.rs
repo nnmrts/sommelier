@@ -47,7 +47,16 @@ CREATE TABLE IF NOT EXISTS REPORT (
     msg_id INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (run, member)
 );
+CREATE TABLE IF NOT EXISTS REPORT_OWNER (
+    run TEXT NOT NULL,
+    member TEXT NOT NULL,
+    PRIMARY KEY (run, member)
+);
 ";
+
+/// The ref of a hub FACT `report/<run>` whose report was sent with the orchestrator token: the
+/// owner's own run, which settles its cell alone ([`quorum::cell`]).
+pub const OWNER_REF: &str = "by:owner";
 
 /// One row of the REPORT table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +74,8 @@ pub struct ReportRow {
     pub metrics: String,
     pub at: u64,
     pub msg_id: u64,
+    /// Sent with the orchestrator token (the REPORT_OWNER table).
+    pub owner: bool,
 }
 
 fn outcome_name(o: Outcome) -> &'static str {
@@ -144,6 +155,13 @@ impl StoreModule for ReportModule {
             ],
         )
         .map_err(|e| e.to_string())?;
+        if msg.refs.iter().any(|r| r == OWNER_REF) {
+            tx.execute(
+                "INSERT OR IGNORE INTO REPORT_OWNER (run, member) VALUES (?1, ?2)",
+                params![r.run, r.member],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 
@@ -193,9 +211,10 @@ impl StoreModule for ReportModule {
 pub fn query_reports(conn: &Connection) -> Result<Vec<ReportRow>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT run, member, build, channel, profile, scenario, machine_key, outcome,
-                    first_error, metrics, at, msg_id
-             FROM REPORT ORDER BY run ASC, member ASC",
+            "SELECT r.run, r.member, r.build, r.channel, r.profile, r.scenario, r.machine_key,
+                    r.outcome, r.first_error, r.metrics, r.at, r.msg_id, o.run IS NOT NULL
+             FROM REPORT r LEFT JOIN REPORT_OWNER o ON o.run = r.run AND o.member = r.member
+             ORDER BY r.run ASC, r.member ASC",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
@@ -213,6 +232,7 @@ pub fn query_reports(conn: &Connection) -> Result<Vec<ReportRow>, String> {
                 metrics: r.get(9)?,
                 at: r.get::<_, i64>(10)?.max(0) as u64,
                 msg_id: r.get::<_, i64>(11)?.max(0) as u64,
+                owner: r.get::<_, i64>(12)? != 0,
             })
         })
         .map_err(|e| e.to_string())?
@@ -229,9 +249,9 @@ pub fn blocks_note(conn: &Connection, blocks: &BTreeMap<(String, String), String
     json!({
         "kept": kept,
         "text": if kept {
-            "A report counts for a cell only when the hub knew an address block of its sender."
+            "A member's report counts for a cell only when the hub knew an address block of its sender. The owner's reports settle their cells alone."
         } else {
-            "The front door keeps no address blocks, so every report is a hint and no cell settles."
+            "The front door keeps no address blocks, so every member's report is a hint. The owner's reports settle their cells alone."
         },
     })
 }
@@ -251,7 +271,7 @@ pub fn status_lines(conn: &Connection) -> Vec<String> {
     let mut out = vec![format!("reports with a block: {with} of {total}")];
     if blocks_note(conn, &blocks)["kept"] == json!(false) {
         out.push(
-            "the front door keeps no address blocks: every report is a hint and no cell settles"
+            "the front door keeps no address blocks: every member's report is a hint, only the owner's reports settle cells"
                 .into(),
         );
     }
@@ -280,6 +300,7 @@ pub fn matrix(
                 block: blocks.get(&(r.run.clone(), r.member.clone())).cloned(),
                 outcome,
                 at: r.at,
+                owner: r.owner,
             });
     }
     groups
@@ -287,6 +308,7 @@ pub fn matrix(
         .map(|((profile, key, build), views)| {
             let c = cell(&views, rules);
             let with_block = views.iter().filter(|v| v.block.is_some()).count();
+            let by_owner = views.iter().filter(|v| v.owner).count();
             json!({
                 "profile": profile,
                 "machine_key": key,
@@ -298,7 +320,8 @@ pub fn matrix(
                 "quorum": rules.quorum,
                 "reports": views.len(),
                 "with_block": with_block,
-                "counted_by": "block",
+                "by_owner": by_owner,
+                "counted_by": if by_owner > 0 { "owner" } else { "block" },
             })
         })
         .collect()

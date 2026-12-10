@@ -74,6 +74,9 @@ pub struct ReportView {
     pub outcome: Outcome,
     /// UTC epoch seconds.
     pub at: u64,
+    /// Sent with the orchestrator token: the owner's own run. Its newest report settles the cell
+    /// alone, without the quorum and without an address block.
+    pub owner: bool,
 }
 
 /// Settings of the quorum.
@@ -175,6 +178,10 @@ pub fn counted_members(reports: &[ReportView]) -> Vec<String> {
 /// Inconclusive reports are ignored. A member counts once with the newest report. Members of one
 /// address block count once with the newest report of the block. A report without a block never
 /// counts toward a quorum: it is a hint and shows only as `hint_works` or `hint_fails`.
+///
+/// The owner's reports (sent with the orchestrator token) are the exception: the newest of them
+/// settles the cell alone, `works` or `fails`, whatever the members reported. Members' reports
+/// still count in `works` and `fails`, and a cell without an owner report needs the quorum.
 pub fn cell(reports: &[ReportView], rules: &QuorumRules) -> Cell {
     let quorum = rules.quorum.max(1);
     let counted = counted(reports);
@@ -221,6 +228,15 @@ pub fn cell(reports: &[ReportView], rules: &QuorumRules) -> Cell {
         CellState::HintFails
     } else {
         CellState::Unknown
+    };
+    let owner = reports
+        .iter()
+        .filter(|r| r.owner && r.outcome != Outcome::Inconclusive)
+        .max_by(|a, b| newer_key(a).cmp(&newer_key(b)));
+    let state = match owner.map(|r| r.outcome) {
+        Some(Outcome::Works) => CellState::Works,
+        Some(Outcome::Fails) => CellState::Fails,
+        _ => state,
     };
     let need_more = match state {
         CellState::Works | CellState::Fails | CellState::Mixed => 0,

@@ -2,7 +2,7 @@
 //!
 //! A proof names a profile and a scenario (and a milestone, which the scenario reaches when its run
 //! works). The cell of a proof for a machine key is the cell of the newest build that has reports of
-//! that profile, scenario and machine key, as the matrix computes it. The state of a feature for a
+//! that profile, scenario and machine key, as the matrix computes it (the owner's reports settle it alone). The state of a feature for a
 //! machine key is `works` when every proof works, `fails` when any proof fails and `unknown`
 //! otherwise (a missing cell, a hint, a mixed cell). A feature without proof has no state.
 
@@ -71,6 +71,7 @@ pub fn proof_cells(
             block: blocks.get(&(r.run.clone(), r.member.clone())).cloned(),
             outcome,
             at: r.at,
+            owner: r.owner,
         });
     }
     let mut out = ProofCells::new();

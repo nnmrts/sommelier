@@ -360,6 +360,7 @@ fn run_rules(
                 .cloned(),
             outcome,
             at: r.at,
+            owner: r.owner,
         };
         cells
             .entry((r.profile.as_str(), r.machine_key.as_str(), r.build.as_str()))

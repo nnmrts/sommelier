@@ -52,8 +52,8 @@ pub const CODING_OPS: [&str; 7] = [
 ];
 
 /// What a tier 1 member may use on top of the tier 0 list and [`CODING_OPS`]: the free text message
-/// kinds, HELLO, and the two requests of assigned review.
-pub const TIER1_EXTRA: [&str; 8] = [
+/// kinds, HELLO, the two requests of assigned review, and proposing a task (and taking it back).
+pub const TIER1_EXTRA: [&str; 10] = [
     "CHAT",
     "FINDING",
     "FIX",
@@ -62,6 +62,8 @@ pub const TIER1_EXTRA: [&str; 8] = [
     "HELLO",
     "review.next",
     "review.verdict",
+    "task.propose",
+    "task.withdraw",
 ];
 
 /// True when a tier 0 member may use the request `op` (such as `whoami` or `task.add`) or send

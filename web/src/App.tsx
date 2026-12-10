@@ -17,6 +17,7 @@ import { initialTasks } from "./api/demo";
 import { useSommelierData, type BriefResult } from "./api/client";
 import type { AccessRole, AgentProvider } from "./api/types";
 import { Button, DefinitionList, MarkdownBrief, ProviderMark } from "./components";
+import ProposalsPanel from "./views/ProposalsPanel";
 import WorkGraphView from "./views/WorkGraphView";
 import PipelineView from "./views/PipelineView";
 import LoopsView from "./views/LoopsView";
@@ -528,6 +529,22 @@ export function App() {
               </span>
             ))}
             runningAgentCount={runningAgentCount}
+            proposalCount={snapshot.proposals.filter((p) => p.state === "open").length}
+            proposalsPanel={
+              <ProposalsPanel
+                proposals={snapshot.proposals}
+                role={effectiveRole}
+                currentUser={currentUser}
+                canPropose={data.canPropose && (identity?.tier === undefined || identity.tier >= 1)}
+                onPropose={data.proposeTask}
+                onApprove={data.approveProposal}
+                onReject={data.rejectProposal}
+                onWithdraw={data.withdrawProposal}
+                fetchBrief={data.fetchProposalBrief}
+                onOpenTask={openTask}
+                onNotice={showNotice}
+              />
+            }
           />
         </div>
       ) : null}

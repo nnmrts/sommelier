@@ -117,6 +117,9 @@ pub const MAX_CHECKPOINT_NOTE_CHARS: usize = 1200;
 /// Valid task lifecycle states (section 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TaskState {
+    /// Proposed by a member, waiting for the owner. Never offered, never leased, not in `next`. Only
+    /// `task.approve` (to ready), `task.reject` and `task.withdraw` (to cancelled) move it.
+    Proposed,
     Draft,
     Ready,
     Offered,
@@ -132,6 +135,7 @@ pub enum TaskState {
 impl TaskState {
     pub fn as_str(self) -> &'static str {
         match self {
+            TaskState::Proposed => "proposed",
             TaskState::Draft => "draft",
             TaskState::Ready => "ready",
             TaskState::Offered => "offered",
@@ -147,6 +151,7 @@ impl TaskState {
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
+            "proposed" => Some(TaskState::Proposed),
             "draft" => Some(TaskState::Draft),
             "ready" => Some(TaskState::Ready),
             "offered" => Some(TaskState::Offered),
@@ -162,6 +167,7 @@ impl TaskState {
     }
 
     /// Returns true if transitioning from `self` to `next` is allowed by the task state machine.
+    /// `proposed` has no transition here: only the proposal ops leave it, each with its own checks.
     pub fn can_transition(self, next: TaskState) -> bool {
         if self == next {
             return true;

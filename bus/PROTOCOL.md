@@ -329,6 +329,13 @@ Authentication uses `Authorization: Bearer <token>`, `Authorization: SommelierKe
   of the latest HELLO (null if none).
 * `agents` is the roster from section 3, `claims` as from the `claims` request.
 
+### GET /api/proposal/<id>
+
+The brief of a task while it is a proposal (state `proposed`, section 17), as `text/markdown`. Open to anyone
+signed in (token, key or session cookie), and to readers without credentials when the hub has public read, counted
+like a public `GET /api/state`. Any other task, or a decided proposal, is 404. After approval the brief is the brief
+of the order and is read through `/api/brief/<id>` as before.
+
 ### GET /api/policy
 
 Uses the same authentication as `GET /api/state`. The response has three
@@ -787,7 +794,7 @@ demotion works at once. Token members are untouched.
 |------|--------------------|
 | none (-1) | `whoami` |
 | 0 | `whoami`, `heartbeat`, `log`, `roster`, `who`, `claims`, `key.rotate`, `key.revoke`, `submit.status`, `report.send`, `test.next`. With `tier0_coding` on also `task.next`, `task.work`, `task.checkpoint`, `task.done`, `task.stuck`, `task.decline`, `task.heartbeat` |
-| 1 | all of tier 0 with the order requests, the kinds `CHAT`, `FINDING`, `FIX`, `READY`, `STUCK` and `HELLO`, and `review.next`, `review.verdict` |
+| 1 | all of tier 0 with the order requests, the kinds `CHAT`, `FINDING`, `FIX`, `READY`, `STUCK` and `HELLO`, `review.next`, `review.verdict`, and `task.propose`, `task.withdraw` (section 17) |
 | 2 and 3 | what a member with a token may do |
 
 `whoami` of a key member answers its current `tier`. A refusal is one line that names the tier, for example
@@ -835,10 +842,32 @@ The first FACT `runorder/<id>` carries `"feature"` in its body. Later FACTs of t
  "state": {"windows/rtx 4080": "works", "windows/rx 7900": "fails"}}
 ```
 
-`open_tasks` counts orders of the task queue that are not closed or cancelled, `open_runs` counts open run orders.
+`open_tasks` counts orders of the task queue that are not closed, cancelled or proposed, `open_runs` counts open run orders.
 `state` maps a machine key to `works`, `fails` or `unknown`, derived from the cells of the proofs when the state is
 read. A feature without a proof, or whose proofs never ran, has an empty `state`.
 
 **Alert `FEATURES_INVALID`.** Key `map`, severity `warn`. It opens once when a new version of the file fails the
 loader, with the first refusal line in `text`, and the hub keeps the old map. It closes when the file is good again.
 The same refusal does not raise it twice.
+
+## 17. Proposed tasks
+
+Only an orchestrator adds orders (`task.add`). A member proposes one instead; it waits in state `proposed` until
+the owner decides. A proposed task is never offered, never leased and never in `task.next`; no other op moves it.
+
+| Op | Who | Body | Does |
+|----|-----|------|------|
+| `task.propose` | member, orchestrator, key member of tier 1 or above | `title`, `kind`, `brief` (the text), `scope` and `done_when` (or a `feature` that gives them), optional `id`, `branch` | Stores the task as `proposed` with `created_by` and `proposal.by` set to the caller. Other fields of the body (priority, risk, min_trust, ...) are ignored: they are the owner's. Without `id` the hub makes one from the title. The checks of `task.add` run (feature map, risk from the scope and the hold paths). |
+| `task.approve` | orchestrator | `id`, optional `priority`, optional `edit` (an object of order fields) | Applies the edits, runs the checks of `task.add` again (a feature that left the map, `risk low` on a hold path or `min_trust 0` without risk low and size small refuse it, a guarded scope raises `min_trust` to 2), stores the brief as the brief of the order and makes the task `ready`. |
+| `task.reject` | orchestrator | `id`, `why` (at most 500 characters) | Makes the task `cancelled` with `proposal.state` `rejected` and the reason. |
+| `task.withdraw` | the proposer | `id`, optional `why` | Makes the task `cancelled` with `proposal.state` `withdrawn`. |
+
+Every step writes a `TASK_UPDATE` on `task/<id>` with `refs` `state:proposed`, `state:ready` or `state:cancelled`,
+`by` the caller and `reason` `proposed`, `approved` or the reason given. The task row (`task.show`, `task.list`,
+`/api/state` `tasks`) carries `proposal`: `by`, `at`, `state` (`open`, `approved`, `rejected`, `withdrawn`) and, once
+decided, `decided_by`, `decided_at` and `why`. `task.list` with `state: "proposed"` lists the open ones.
+
+Limits: a member has at most 3 open proposals (`[task] max_proposed_per_member` in the `--factory` file, 0 turns
+proposals off). The brief travels inside the request, so it fits the request frame (8 KiB) and the 64 KiB brief
+limit. The rate limit of the hub counts each request as usual. The brief of an open proposal is readable at
+`GET /api/proposal/<id>` (section 8); it is removed when the proposal is rejected or withdrawn.

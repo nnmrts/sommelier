@@ -54,7 +54,11 @@ Kill `HB_PID` right after the worker exits and immediately update the status to 
 - Push your branch to `origin` (or `upstream` if authorized) and report:
   `READY <branch> <sha> : <how verified>`
 
-## 5. Security Hygiene
+## 5. Proposing Work
+
+Only the owner adds tasks. To suggest one, run `sommelier task propose --kind K --title T --scope G --done-when D --brief FILE`. It waits as `proposed` (never offered, never claimable) until the owner approves or rejects it. At most 3 open proposals per member; `sommelier task withdraw ID` takes one back. Do not start the work before it is approved.
+
+## 6. Security Hygiene
 
 - Never print, log, commit, or send `*.token` files, `tokens.json`, emails, real names, or local user profile paths (such as Windows user directories or home folder paths).
 - Never send proprietary data of the target or screenshots of it on the bus or to GitHub.

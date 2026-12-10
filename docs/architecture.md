@@ -304,7 +304,7 @@ New. Every command takes `--json` and follows the exit codes of section 8.4.
 |-------|----------|
 | guide | `guide [--role R] [--vendor V] [--format md\|json]`, `guide --loop`, `guide --oneshot <situation>`, `doctor` |
 | capacity | `hello --class codex:4 --class gemini:4 --mode auto\|own --gpu-slots 1 --accepts fix,review,run,scout` |
-| backlog | `task add --kind K --title T --scope G --done-when D --brief FILE [--priority P] [--after ID]`, `task list [--state S] [--mine]`, `task show ID`, `task cancel ID`, `task requeue ID`, `task import-board FILE` |
+| backlog | `task add --kind K --title T --scope G --done-when D --brief FILE [--priority P] [--after ID]`, `task list [--state S] [--mine]`, `task show ID`, `task cancel ID`, `task requeue ID`, `task import-board FILE`, `task propose ...` (a member, waits as `proposed`), `task approve ID [--priority P] [--edit K=V]`, `task reject ID --why TEXT`, `task withdraw ID` |
 | work | `next [--wait SECS] [--class C] [--peek]`, `work ID`, `checkpoint ID --file F`, `done ID --ref B --sha S --result-file F`, `stuck ID --why TEXT`, `decline ID --why TEXT`, `handover ID --file F`, `ask --task ID TEXT`, `offers [--top N]` |
 | supervisor | `agent run --config FILE`, `agent exec --name N --class C --branch B -- COMMAND`, `agent status`, `agent stop [NAME]`, `watch` |
 | quota | `quota show`, `quota probe codex\|claude\|gemini`, `quota ingest claude-statusline`, `quota set POOL WINDOW PCT --resets TIME`, `quota hit --vendor V --text-file F [--task ID]`, `quota calibrate`, `quota wait-secs` |

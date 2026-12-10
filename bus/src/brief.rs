@@ -103,6 +103,63 @@ pub fn put_brief(
     })
 }
 
+fn proposal_path(data_dir: &Path, id: &str) -> Result<PathBuf, String> {
+    let id = validate_brief_id(id)?;
+    Ok(briefs_dir(data_dir)
+        .join("proposed")
+        .join(format!("{id}.md")))
+}
+
+/// True when a brief is stored under the task id `id` (not by hash), so the id is taken.
+pub fn brief_exists(data_dir: &Path, id: &str) -> bool {
+    validate_brief_id(id).is_ok_and(|id| briefs_dir(data_dir).join(format!("{id}.md")).is_file())
+}
+
+/// Stores the brief of a proposal under `<data_dir>/briefs/proposed/<id>.md`, apart from the briefs of
+/// orders, so that a proposal never replaces the brief of an order. Same size and UTF-8 rules as
+/// [`put_brief`].
+pub fn put_proposal_brief(
+    data_dir: &Path,
+    id: &str,
+    content: &[u8],
+) -> Result<BriefRecord, String> {
+    if content.len() > MAX_BRIEF_BYTES {
+        return Err(format!(
+            "brief is {} bytes, the limit is {} bytes (64 KiB)",
+            content.len(),
+            MAX_BRIEF_BYTES
+        ));
+    }
+    let text = std::str::from_utf8(content).map_err(|_| "brief must be valid UTF-8 text")?;
+    let path = proposal_path(data_dir, id)?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("cannot create briefs dir: {e}"))?;
+    }
+    write_atomic(&path, text.as_bytes()).map_err(|e| format!("cannot store brief `{id}`: {e}"))?;
+    Ok(BriefRecord {
+        id: id.to_owned(),
+        sha256: sha256_hex(text.as_bytes()),
+        bytes: content.len(),
+    })
+}
+
+/// The brief of the proposal `id`, `None` when there is none.
+pub fn get_proposal_brief(data_dir: &Path, id: &str) -> Result<Option<String>, String> {
+    let path = proposal_path(data_dir, id)?;
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read brief `{id}`: {e}")),
+    }
+}
+
+/// Removes the brief of the proposal `id`. A missing file is fine.
+pub fn drop_proposal_brief(data_dir: &Path, id: &str) {
+    if let Ok(path) = proposal_path(data_dir, id) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 /// Reads a brief by task id or by SHA 256 digest from `<data_dir>/briefs/`.
 pub fn get_brief(data_dir: &Path, id_or_sha: &str) -> Result<Option<(String, String)>, String> {
     let key = validate_brief_id(id_or_sha)?;

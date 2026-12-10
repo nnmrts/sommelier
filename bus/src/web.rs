@@ -487,6 +487,32 @@ async fn route(
             };
         }
     }
+    // The brief of an open proposal: for anyone signed in, and for everyone when the hub has public read.
+    if let Some(id) = head.path.strip_prefix("/api/proposal/") {
+        if head.method != "GET" && head.method != "HEAD" {
+            let mut r = Reply::text(405, "only GET and HEAD");
+            r.extra.push(("Allow", "GET, HEAD".into()));
+            return r;
+        }
+        let signed = head.headers.contains_key("authorization")
+            || extract_session_cookie(head.headers.get("cookie").map(String::as_str)).is_some();
+        if signed {
+            if let Err((code, msg)) = authenticate_request(hub, head, true) {
+                return Reply::json(code, &serde_json::json!({ "ok": false, "error": msg }));
+            }
+        } else if hub.door().public_read() {
+            let door = hub.door();
+            if let Err(e) = door.charge_read(&door.block(ip), crate::time::now_ms()) {
+                return Reply::json(429, &serde_json::json!({ "ok": false, "error": e }));
+            }
+        } else {
+            return Reply::json(
+                401,
+                &serde_json::json!({ "ok": false, "error": "missing token: this hub has no public read" }),
+            );
+        }
+        return proposal_brief(hub, id);
+    }
     if head.path == "/api/brief"
         || head.path.starts_with("/api/brief/")
         || (head.path.starts_with("/api/")
@@ -562,6 +588,37 @@ async fn route(
             Err(_) => Reply::text(404, "not found"),
         },
         None => Reply::text(404, "not found"),
+    }
+}
+
+/// The brief text of the task `id` while it is a proposal (state `proposed`), 404 otherwise.
+fn proposal_brief(hub: &Arc<Hub>, id: &str) -> Reply {
+    let not_found = || {
+        Reply::json(
+            404,
+            &serde_json::json!({ "ok": false, "error": format!("no open proposal `{id}`") }),
+        )
+    };
+    if crate::brief::validate_brief_id(id).is_err() {
+        return not_found();
+    }
+    let proposed = hub
+        .with_store(|s| crate::task::query_task(s.connection(), id))
+        .and_then(Result::ok)
+        .flatten()
+        .is_some_and(|t| t.state == "proposed");
+    if !proposed {
+        return not_found();
+    }
+    match crate::brief::get_proposal_brief(&hub.config().data_dir, id) {
+        Ok(Some(text)) => Reply {
+            status: 200,
+            ctype: "text/markdown; charset=utf-8",
+            body: text.into_bytes(),
+            extra: vec![("Cache-Control", "no-store".into())],
+        },
+        Ok(None) => not_found(),
+        Err(e) => Reply::json(400, &serde_json::json!({ "ok": false, "error": e })),
     }
 }
 

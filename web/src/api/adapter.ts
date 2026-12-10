@@ -13,6 +13,8 @@ import type {
   FeatureItem,
   LandingItem,
   MatrixCell,
+  ProposalItem,
+  ProposalState,
   QuotaPool,
   RegressionCheck,
   ReviewItem,
@@ -484,8 +486,39 @@ export function adaptApiState(raw: ApiStateSnapshot): FactorySnapshot {
     })
     .map((t) => ({ id: str(t, "id"), scope: str(t, "scope") }));
 
+  // Proposals live apart from the graph: an open one is not work yet, a turned-down one never was.
+  const proposals: ProposalItem[] = [];
+  const graphTasks = rawTasks.filter((t) => {
+    const p = asRecord(t.proposal);
+    const st = str(t, "state").toLowerCase();
+    const outcome = str(p, "state", "open");
+    if (p) {
+      const at = Math.max(num(p, "decided_at", 0), num(p, "at", 0), num(t, "created_at", 0));
+      const decidedAt = num(p, "decided_at", 0);
+      proposals.push({
+        id: str(t, "id"),
+        title: str(t, "title", str(t, "id")),
+        kind: str(t, "kind", "fix"),
+        scope: str(t, "scope"),
+        done: str(t, "done_when"),
+        feature: str(t, "feature") || undefined,
+        risk: str(t, "risk", "normal") as "low" | "normal" | "guarded",
+        proposer: str(p, "by") || str(t, "created_by"),
+        proposedAt: formatRelativeAge(num(p, "at", num(t, "created_at", 0)), nowSec),
+        state: (st === "proposed" ? "open" : outcome) as ProposalState,
+        decidedBy: str(p, "decided_by") || undefined,
+        decidedAt: decidedAt ? formatRelativeAge(decidedAt, nowSec) : undefined,
+        why: str(p, "why") || undefined,
+        at,
+      });
+    }
+    if (st === "proposed") return false;
+    return !(p && st === "cancelled" && (outcome === "rejected" || outcome === "withdrawn"));
+  });
+  proposals.sort((a, b) => b.at - a.at);
+
   const laidOutTasks = layoutTasks(
-    rawTasks.map((t) => {
+    graphTasks.map((t) => {
       const id = str(t, "id");
       const state = titleCaseTaskState(str(t, "state", "ready"));
       const scope = str(t, "scope");
@@ -970,6 +1003,7 @@ export function adaptApiState(raw: ApiStateSnapshot): FactorySnapshot {
     factory,
     asOf,
     tasks: laidOutTasks,
+    proposals,
     messages,
     contributors,
     agentMachines,

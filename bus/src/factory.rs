@@ -28,6 +28,15 @@ pub struct FactoryFile {
     pub test: TestFile,
     pub door: DoorFile,
     pub features: FeaturesFile,
+    pub task: TaskFile,
+}
+
+/// `[task]`: the backlog. No `enabled`: proposals are on with the default limit.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TaskFile {
+    /// Open proposals (`task.propose`) one member may have at once. Default 3, 0 switches proposals off.
+    pub max_proposed_per_member: Option<usize>,
 }
 
 /// `[project]`: display metadata for the project repository this hub coordinates.
@@ -378,6 +387,11 @@ pub fn apply(
     }
     out.test = file.test.enabled;
 
+    // task
+    if let Some(n) = file.task.max_proposed_per_member {
+        cfg.task.max_proposed_per_member = n;
+    }
+
     // door
     let d = &file.door;
     let door = &mut cfg.door;
@@ -590,6 +604,16 @@ mod tests {
             "factory: join off, intake off, verify off, review off, stamp off, test off, door off"
         );
         assert!(!cfg.intake.enabled && !cfg.verify.enabled && !cfg.review.enabled);
+        assert_eq!(cfg.task.max_proposed_per_member, 3);
+    }
+
+    #[test]
+    fn the_task_table_sets_the_proposal_limit() {
+        let file = parse("[task]\nmax_proposed_per_member = 5\n").unwrap();
+        let mut cfg = HubConfig::new("unused");
+        apply(&mut cfg, &file, &defaults(), false).unwrap();
+        assert_eq!(cfg.task.max_proposed_per_member, 5);
+        assert!(parse("[task]\nmax_proposals = 5\n").is_err());
     }
 
     #[test]

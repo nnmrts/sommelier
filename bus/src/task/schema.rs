@@ -61,6 +61,13 @@ CREATE TABLE IF NOT EXISTS TASK_FEATURE (
     feature TEXT NOT NULL
 );
 
+-- The proposal record of a task a member proposed (who, when, and how the owner decided), as JSON.
+-- Its own table so that a state.db made before proposals opens unchanged.
+CREATE TABLE IF NOT EXISTS TASK_PROPOSAL (
+    task_id TEXT PRIMARY KEY,
+    proposal TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS LEASE (
     task_id TEXT NOT NULL,
     attempt INTEGER NOT NULL,
@@ -156,6 +163,10 @@ pub struct TaskRow {
     /// The feature of the feature map that the order is about. Old log lines have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<String>,
+    /// The proposal record when a member proposed the task: `by`, `at`, `state` (`open`, `approved`,
+    /// `rejected`, `withdrawn`), and once decided `decided_by`, `decided_at` and `why`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<Value>,
 }
 
 pub const DEFAULT_RISK: &str = "normal";
@@ -214,6 +225,7 @@ impl Default for TaskRow {
             review: default_review(),
             credit: default_credit(),
             feature: None,
+            proposal: None,
         }
     }
 }
@@ -380,6 +392,14 @@ pub fn upsert_task_tx(tx: &Transaction<'_>, row: &TaskRow) -> Result<(), String>
             )
             .map_err(|e| format!("clear TASK_FEATURE failed: {e}"))?,
     };
+    if let Some(p) = row.proposal.as_ref().filter(|p| p.is_object()) {
+        tx.execute(
+            "INSERT INTO TASK_PROPOSAL (task_id, proposal) VALUES (?1, ?2)
+             ON CONFLICT(task_id) DO UPDATE SET proposal = excluded.proposal",
+            params![row.id, p.to_string()],
+        )
+        .map_err(|e| format!("upsert TASK_PROPOSAL failed: {e}"))?;
+    }
     Ok(())
 }
 
@@ -439,12 +459,37 @@ fn feature_fields(
     Ok(out)
 }
 
+/// The proposal record of every task that has one, keyed by task id.
+fn proposal_fields(
+    conn: &Connection,
+    only: Option<&str>,
+) -> Result<std::collections::BTreeMap<String, Value>, String> {
+    let mut stmt = conn
+        .prepare("SELECT task_id, proposal FROM TASK_PROPOSAL WHERE ?1 IS NULL OR task_id = ?1")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![only], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = std::collections::BTreeMap::new();
+    for row in rows {
+        let (id, text) = row.map_err(|e| e.to_string())?;
+        if let Ok(v) = serde_json::from_str::<Value>(&text) {
+            out.insert(id, v);
+        }
+    }
+    Ok(out)
+}
+
 /// Puts the order fields of the side table into rows read from `TASK`.
 fn fill_orders(conn: &Connection, rows: &mut [TaskRow], only: Option<&str>) -> Result<(), String> {
     let mut fields = order_fields(conn, only)?;
     let features = feature_fields(conn, only)?;
+    let mut proposals = proposal_fields(conn, only)?;
     for row in rows.iter_mut() {
         row.feature = features.get(&row.id).cloned();
+        row.proposal = proposals.remove(&row.id);
     }
     for row in rows {
         if let Some((risk, min_trust, review, credit)) = fields.remove(&row.id) {
@@ -608,6 +653,7 @@ fn task_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
         review: default_review(),
         credit: default_credit(),
         feature: None,
+        proposal: None,
     })
 }
 

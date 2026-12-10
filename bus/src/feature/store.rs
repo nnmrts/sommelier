@@ -86,7 +86,7 @@ pub fn open_counts(conn: &Connection) -> Result<BTreeMap<String, (u64, u64)>, St
     let mut stmt = conn
         .prepare(
             "SELECT f.feature, COUNT(*) FROM TASK_FEATURE f JOIN TASK t ON t.id = f.task_id
-             WHERE t.state NOT IN ('closed', 'cancelled') GROUP BY f.feature",
+             WHERE t.state NOT IN ('closed', 'cancelled', 'proposed') GROUP BY f.feature",
         )
         .map_err(|e| e.to_string())?;
     for row in stmt

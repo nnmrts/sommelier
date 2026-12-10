@@ -71,6 +71,10 @@ order_ttl_secs = 604800
 # Most open orders at one time. Default 200.
 max_open_orders = 200
 
+[task]
+# Open proposals (`sommelier task propose`) one member may have at once. Default 3, 0 turns proposals off.
+max_proposed_per_member = 3
+
 [features]
 # The feature map: a file in the project repository that names what the product can do, which code
 # carries it and which run proves it. Orders, gates, the matrix and the review read it.

@@ -9,6 +9,7 @@ import {
   Crosshair,
   FileText,
   FlowArrow,
+  Lightbulb,
   Minus,
   Pause,
   Play,
@@ -42,7 +43,7 @@ import { readCanvasTokens } from "../design/tokens";
 import "./work-graph.css";
 
 type VisibilityMode = "all" | "active" | "attention";
-type ViewMode = "graph" | "grid";
+type ViewMode = "graph" | "grid" | "proposed";
 
 type GraphProps = {
   tasks: WorkTask[];
@@ -69,6 +70,10 @@ type GraphProps = {
   onNeedsAttentionChange: (value: boolean) => void;
   presenceProviders: ReactNode[];
   runningAgentCount: number;
+  /** Open proposals, shown on the Proposed switch. */
+  proposalCount: number;
+  /** The Proposed section: proposals, the form to propose and the owner's decisions. */
+  proposalsPanel: ReactNode;
 };
 
 const cardWidth = 316;
@@ -344,6 +349,8 @@ export default function WorkGraphView({
   onNeedsAttentionChange,
   presenceProviders,
   runningAgentCount,
+  proposalCount,
+  proposalsPanel,
 }: GraphProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
@@ -604,13 +611,24 @@ export default function WorkGraphView({
               >
                 <SquaresFour size={15} /> Grid
               </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === "proposed"}
+                onClick={() => setViewMode("proposed")}
+                title="Tasks members proposed, waiting for the owner"
+              >
+                <Lightbulb size={15} /> Proposed
+                {proposalCount > 0 && <span className="view-mode-count mono">{proposalCount}</span>}
+              </button>
             </div>
           </div>
         </div>
 
-        <div className={`graph-workspace ${active ? "has-inspector" : ""}`}>
+        <div className={`graph-workspace ${active && viewMode !== "proposed" ? "has-inspector" : ""}`}>
           <div className="graph-body">
-            {viewMode === "grid" ? (
+            {viewMode === "proposed" ? (
+              proposalsPanel
+            ) : viewMode === "grid" ? (
               <div className="graph-grid-scroll">
                 {filteredTasks.length ? (
                   <div className="graph-grid">
@@ -786,7 +804,7 @@ export default function WorkGraphView({
             </button>
           </div>
 
-          {active && (
+          {active && viewMode !== "proposed" && (
             <div className="graph-inspector-pane">
               <TaskInspector
                 task={active}

@@ -63,6 +63,10 @@ Messages from `hub` are the bus itself, for example a RELEASE when a claim lapse
 
 Keep messages short and factual. One message per event, no repeats, no status chatter. Mirror anything that humans need to keep (decisions, results that close an issue) to the GitHub issue as usual.
 
+### Proposing a task
+
+Only the owner adds tasks. If you find work worth doing that is not on the backlog, propose it: `sommelier task propose --kind fix --title T --scope G --done-when D --brief FILE` (or `--feature ID` instead of scope and done-when). It waits as `proposed`: nobody can claim it and `next` never offers it until the owner approves it (it then becomes `ready` like any task) or rejects it with a reason. You keep the credit as its creator. You may have 3 open proposals at a time; `sommelier task withdraw ID` takes one back, `sommelier task list --state proposed` shows them. Do not start the work before it is approved.
+
 ### Short messages
 
 Every message is read by the agents of everyone it reaches, so a long or broadly sent one costs tokens many times over. The hub refuses a body over the limit of its kind and says so (see the table in PROTOCOL.md section 6).

@@ -17,6 +17,16 @@ usage:
   sommelier task add --kind K --title T [--scope G] [--done-when D] [--feature ID] --brief FILE [--id ID] [--priority P] [--after ID] [--branch B] [--accepts C] [--size S] [--base SHA] [--risk low|normal] [--min-trust 0-3] [--review RULE] [--credit handle|none] [--prior-art] [--brief-sha256 H] [--json]
   Without --scope and --done-when an order for a --feature takes the paths of the feature as its scope and
   the run that proves it as its done condition. Without --feature both are required.
+  sommelier task propose --kind K --title T [--scope G] [--done-when D] [--feature ID] --brief FILE [--id ID] [--branch B] [--json]
+  A member proposes an order. It waits as `proposed` (never offered, not in `next`) until the owner approves
+  or rejects it. At most 3 open proposals per member by default ([task] max_proposed_per_member).
+  sommelier task approve ID [--priority P] [--edit KEY=VALUE]... [--json]
+  sommelier task reject ID --why TEXT [--json]
+  sommelier task withdraw ID [--why TEXT] [--json]
+  `approve` (orchestrator) runs the checks of `add` again and makes the proposal ready. --edit changes a field
+  first: title, kind, scope, done_when, feature, branch, priority, risk, min_trust, review, credit, size,
+  accepts, track, base_sha, deps (comma list), prior_art (true or false). `reject` (orchestrator) tells the
+  proposer why. `withdraw` takes back your own proposal.
   sommelier task list [--state S] [--mine] [--json]
   sommelier task show ID [--json]
   sommelier task cancel ID [--reason TEXT] [--json]
@@ -26,6 +36,10 @@ usage:
   `land` closes a task and records where the result lives (a branch name or a commit-ish), so an
   orchestrator or a human landing work by hand can mark it done without hand-writing a task.add call.
 ";
+
+/// The longest brief `task propose` sends: the request frame of the hub is 8 KiB, and the other fields
+/// and the JSON escapes need room too.
+const MAX_PROPOSAL_BRIEF_BYTES: usize = 6 * 1024;
 
 struct ParsedArgs {
     pos: Vec<String>,
@@ -199,6 +213,10 @@ pub async fn run(args: &[String]) -> Result<ExitCode, String> {
 
     match sub.as_str() {
         "add" => cmd_add(rest).await,
+        "propose" => cmd_propose(rest).await,
+        "approve" => cmd_approve(rest).await,
+        "reject" => cmd_decide(rest, "task.reject").await,
+        "withdraw" => cmd_decide(rest, "task.withdraw").await,
         "list" => cmd_list(rest).await,
         "show" => cmd_show(rest).await,
         "cancel" => cmd_cancel(rest).await,
@@ -380,6 +398,231 @@ async fn cmd_add(raw: &[String]) -> Result<ExitCode, String> {
             Ok(exit::code(exit::REFUSED))
         }
     }
+}
+
+/// Prints the result of a request: the JSON line, or `ok` with `line` and the notes of the hub.
+fn report(json_out: bool, res: Result<Value, String>, extra: Value, line: &str) -> ExitCode {
+    match res {
+        Ok(reply) => {
+            if json_out {
+                let mut out = json!({ "ok": true, "code": exit::OK });
+                if let (Some(o), Some(e)) = (out.as_object_mut(), extra.as_object()) {
+                    o.extend(e.clone());
+                }
+                for key in ["task", "msg_id", "notes", "brief_sha256"] {
+                    if !reply[key].is_null() {
+                        out[key] = reply[key].clone();
+                    }
+                }
+                outln!("{out}");
+            } else {
+                outln!("{line}");
+                if reply["task"].is_object() {
+                    outln!("{}", order_line(&reply["task"]));
+                }
+                for note in reply["notes"].as_array().into_iter().flatten() {
+                    if let Some(n) = note.as_str() {
+                        outln!("note: {n}");
+                    }
+                }
+            }
+            exit::code(exit::OK)
+        }
+        Err(e) => {
+            if json_out {
+                outln!(
+                    "{}",
+                    json!({ "ok": false, "code": exit::REFUSED, "reason": e })
+                );
+            } else {
+                errln!("refused: {e}");
+            }
+            exit::code(exit::REFUSED)
+        }
+    }
+}
+
+async fn cmd_propose(raw: &[String]) -> Result<ExitCode, String> {
+    let a = match ParsedArgs::parse(
+        raw,
+        &[
+            "id",
+            "kind",
+            "title",
+            "scope",
+            "done-when",
+            "brief",
+            "feature",
+            "branch",
+            "url",
+            "token",
+            "token-file",
+        ],
+        &["json"],
+    ) {
+        Ok(a) => a,
+        Err(e) => {
+            errln!("sommelier: {e}");
+            return Ok(exit::code(exit::WRONG_USAGE));
+        }
+    };
+    let json_out = a.flag("json");
+    let kind = a.get("kind").ok_or("--kind is required")?;
+    let title = a.get("title").ok_or("--title is required")?;
+    let feature = a.get("feature").filter(|f| !f.is_empty());
+    if feature.is_none() && (a.get("scope").is_none() || a.get("done-when").is_none()) {
+        return Err("--scope and --done-when are required (or name a --feature)".into());
+    }
+    let brief_path = a.get("brief").ok_or("--brief FILE is required")?;
+    let text = fs::read_to_string(brief_path)
+        .map_err(|e| format!("cannot read brief {brief_path}: {e}"))?;
+    // The brief travels inside the request, and a request frame is 8 KiB.
+    if text.len() > MAX_PROPOSAL_BRIEF_BYTES {
+        return Err(format!(
+            "the brief is {} bytes, a proposal brief travels in one request and may have {MAX_PROPOSAL_BRIEF_BYTES}: link an issue or a file for the details",
+            text.len()
+        ));
+    }
+    let opts = client_opts(&a)?;
+    let mut payload = json!({ "kind": kind, "title": title, "brief": text });
+    for (flag, key) in [
+        ("id", "id"),
+        ("scope", "scope"),
+        ("done-when", "done_when"),
+        ("feature", "feature"),
+        ("branch", "branch"),
+    ] {
+        if let Some(v) = a.get(flag) {
+            payload[key] = json!(v);
+        }
+    }
+    let res = call_op(&opts, "task.propose", payload).await;
+    let id = res
+        .as_ref()
+        .ok()
+        .and_then(|r| r["task"]["id"].as_str())
+        .unwrap_or("?")
+        .to_owned();
+    Ok(report(
+        json_out,
+        res,
+        json!({}),
+        &format!("ok task {id} proposed, it waits for the owner"),
+    ))
+}
+
+/// The `edit` object of `task approve` from `--edit KEY=VALUE` flags.
+fn approve_edits(edits: &[String]) -> Result<Value, String> {
+    let mut out = serde_json::Map::new();
+    for e in edits {
+        let (k, v) = e
+            .split_once('=')
+            .ok_or_else(|| format!("--edit takes KEY=VALUE, not `{e}`"))?;
+        let k = k.trim().replace('-', "_");
+        let v = v.trim();
+        let val = match k.as_str() {
+            "min_trust" => match v.parse::<u8>() {
+                Ok(n) if n <= 3 => json!(n),
+                _ => return Err(format!("min_trust takes a number from 0 to 3, not `{v}`")),
+            },
+            "prior_art" => match v {
+                "true" | "yes" | "1" => json!(true),
+                "false" | "no" | "0" => json!(false),
+                _ => return Err(format!("prior_art takes true or false, not `{v}`")),
+            },
+            "deps" | "after" => json!(
+                v.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+            ),
+            _ => json!(v),
+        };
+        let key = if k == "after" { "deps".to_owned() } else { k };
+        out.insert(key, val);
+    }
+    Ok(Value::Object(out))
+}
+
+async fn cmd_approve(raw: &[String]) -> Result<ExitCode, String> {
+    let a = match ParsedArgs::parse(
+        raw,
+        &["priority", "edit", "url", "token", "token-file"],
+        &["json"],
+    ) {
+        Ok(a) => a,
+        Err(e) => {
+            errln!("sommelier: {e}");
+            return Ok(exit::code(exit::WRONG_USAGE));
+        }
+    };
+    let Some(id) = a.pos.first() else {
+        errln!(
+            "sommelier: usage: sommelier task approve ID [--priority P] [--edit KEY=VALUE]... [--json]"
+        );
+        return Ok(exit::code(exit::WRONG_USAGE));
+    };
+    let json_out = a.flag("json");
+    let edit = match approve_edits(&a.all("edit")) {
+        Ok(e) => e,
+        Err(e) => {
+            errln!("sommelier: {e}");
+            return Ok(exit::code(exit::WRONG_USAGE));
+        }
+    };
+    let opts = client_opts(&a)?;
+    let mut body = json!({ "id": id, "edit": edit });
+    if let Some(p) = a.get("priority") {
+        body["priority"] = json!(p);
+    }
+    let res = call_op(&opts, "task.approve", body).await;
+    Ok(report(
+        json_out,
+        res,
+        json!({ "id": id, "state": "ready" }),
+        &format!("ok task {id} approved, it is ready"),
+    ))
+}
+
+/// `task reject ID --why TEXT` and `task withdraw ID [--why TEXT]`.
+async fn cmd_decide(raw: &[String], op: &str) -> Result<ExitCode, String> {
+    let a = match ParsedArgs::parse(raw, &["why", "url", "token", "token-file"], &["json"]) {
+        Ok(a) => a,
+        Err(e) => {
+            errln!("sommelier: {e}");
+            return Ok(exit::code(exit::WRONG_USAGE));
+        }
+    };
+    let (verb, usage) = if op == "task.reject" {
+        ("rejected", "sommelier task reject ID --why TEXT [--json]")
+    } else {
+        (
+            "withdrawn",
+            "sommelier task withdraw ID [--why TEXT] [--json]",
+        )
+    };
+    let Some(id) = a.pos.first() else {
+        errln!("sommelier: usage: {usage}");
+        return Ok(exit::code(exit::WRONG_USAGE));
+    };
+    if op == "task.reject" && a.get("why").is_none_or(|w| w.trim().is_empty()) {
+        errln!("sommelier: usage: {usage}");
+        return Ok(exit::code(exit::WRONG_USAGE));
+    }
+    let json_out = a.flag("json");
+    let opts = client_opts(&a)?;
+    let res = call_op(
+        &opts,
+        op,
+        json!({ "id": id, "why": a.get("why").unwrap_or("") }),
+    )
+    .await;
+    Ok(report(
+        json_out,
+        res,
+        json!({ "id": id, "state": "cancelled", "proposal": verb }),
+        &format!("ok proposal {id} {verb}"),
+    ))
 }
 
 async fn cmd_list(raw: &[String]) -> Result<ExitCode, String> {
@@ -752,6 +995,23 @@ mod tests {
             let e = order_fields(&parse(args)).unwrap_err();
             assert!(e.contains(want), "{e}");
         }
+    }
+
+    #[test]
+    fn approve_edits_become_typed_fields() {
+        let e = approve_edits(&[
+            "scope=src/a, src/b".into(),
+            "min-trust=1".into(),
+            "prior_art=true".into(),
+            "after=t1, t2".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            e,
+            json!({"scope": "src/a, src/b", "min_trust": 1, "prior_art": true, "deps": ["t1", "t2"]})
+        );
+        assert!(approve_edits(&["scope".into()]).is_err());
+        assert!(approve_edits(&["min_trust=7".into()]).is_err());
     }
 
     #[test]

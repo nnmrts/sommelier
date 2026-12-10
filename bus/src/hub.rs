@@ -81,6 +81,8 @@ pub struct HubConfig {
     pub test: crate::report::ops::TestConfig,
     /// The front door, see `door`.
     pub door: crate::door::DoorConfig,
+    /// The backlog, see `task` (proposals).
+    pub task: crate::task::TaskConfig,
     /// Project repository label (`owner/repo` or `host/path`) shown in the dashboard header.
     pub repository: Option<String>,
     /// Browsable HTTPS/HTTP URL for [`Self::repository`].
@@ -115,6 +117,7 @@ impl HubConfig {
             stamp: Default::default(),
             test: Default::default(),
             door: Default::default(),
+            task: Default::default(),
             repository: None,
             repository_url: None,
             bind_tokens: false,

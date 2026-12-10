@@ -4,8 +4,51 @@ import type {
   BusMessage,
   Contributor,
   FactorySnapshot,
+  ProposalItem,
   WorkTask,
 } from "./types";
+
+export const initialProposals: ProposalItem[] = [
+  {
+    id: "cache-policy-snapshot",
+    title: "Cache the policy snapshot between ticks",
+    kind: "fix",
+    scope: "bus/src/policy.rs",
+    done: "cargo test -p sommelier policy passes and the tick no longer reads the file twice.",
+    risk: "guarded",
+    proposer: "nora",
+    proposedAt: "12m ago",
+    state: "open",
+    at: 3,
+  },
+  {
+    id: "matrix-empty-state",
+    title: "Explain the empty test matrix",
+    kind: "fix",
+    scope: "web/src/views/TestingView.tsx",
+    done: "An empty matrix says why it is empty and how to run the first test.",
+    risk: "normal",
+    proposer: "sam",
+    proposedAt: "1h ago",
+    state: "open",
+    at: 2,
+  },
+  {
+    id: "retry-every-gate",
+    title: "Retry every failed gate automatically",
+    kind: "fix",
+    scope: "bus/src/gate/**",
+    done: "Failed gates retry three times.",
+    risk: "guarded",
+    proposer: "leo",
+    proposedAt: "3h ago",
+    state: "rejected",
+    decidedBy: "mira",
+    decidedAt: "2h ago",
+    why: "A failed gate is a finding, not noise. Retrying hides real failures.",
+    at: 1,
+  },
+];
 
 export const initialTasks: WorkTask[] = [
   {
@@ -757,7 +800,10 @@ export const initialDemoSnapshot: FactorySnapshot = {
     decisionCount: 148,
     activePauses: [],
   },
+  proposals: initialProposals,
   briefs: {
+    "cache-policy-snapshot": "The tick reads `policy.toml` from disk twice per second.\n\nKeep the parsed snapshot in memory and reload it only when the file's time stamp changes.",
+    "matrix-empty-state": "A new hub shows an empty grid with no hint.\n\nShow one line that says no report has arrived yet and name `sommelier test next`.",
     "SOM-130": "# SOM-130 · Normalize task timestamps\n\nScope: `bus/src/time.rs`\n\nEnsure all emitted bus messages and SQLite projections store millisecond-precision UTC RFC 3339 timestamps.",
     "SOM-136": "# SOM-136 · Recover agents after timeout\n\nScope: `bus/src/agent/**`\n\nWhen a supervised worker misses heartbeats past `dead_supervised_sec`, transition the lease to expired and preserve the latest checkpoint note for the next attempt.",
     "SOM-142": "# SOM-142 · Restore checkpoint recovery\n\nScope: `bus/src/agent/**`\n\nResume attempt 2 from checkpoint `4c9e2a1`. Dispatch waits while `SOM-136` holds an active lease in overlapping scope `bus/src/agent/**`.",

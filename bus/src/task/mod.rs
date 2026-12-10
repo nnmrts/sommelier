@@ -1,6 +1,7 @@
 //! Task backlog, leases, offers, and checkpoints (sections 3, 4.1, 4.2, 5.2).
 
 pub mod board;
+pub mod propose;
 pub mod reaper;
 pub mod risk;
 pub mod schema;
@@ -33,6 +34,24 @@ pub use state::{
 };
 
 static HUB_START_SEC: OnceLock<u64> = OnceLock::new();
+
+/// Open proposals a member may have at once when the factory file says nothing.
+pub const DEFAULT_MAX_PROPOSED_PER_MEMBER: usize = 3;
+
+/// Settings of the backlog: `[task]` in the factory file.
+#[derive(Clone, Debug)]
+pub struct TaskConfig {
+    /// Open proposals (state `proposed`) one member may have at once. 0 switches proposals off.
+    pub max_proposed_per_member: usize,
+}
+
+impl Default for TaskConfig {
+    fn default() -> Self {
+        Self {
+            max_proposed_per_member: DEFAULT_MAX_PROPOSED_PER_MEMBER,
+        }
+    }
+}
 
 /// Store projection module for `TASK`, `LEASE`, `OFFER`, and `CHECKPOINT` (section 10.2).
 pub struct TaskModule;
@@ -211,6 +230,17 @@ fn merge_task_fields(row: &mut TaskRow, src: &Value) {
     }
     if let Some(n) = u64_field(src, "closed_at") {
         row.closed_at = n;
+    }
+    // The proposal record: the keys given replace those of the record, the others stay.
+    if let Some(p) = src.get("proposal").and_then(Value::as_object) {
+        let mut merged = row
+            .proposal
+            .as_ref()
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        merged.extend(p.clone());
+        row.proposal = Some(Value::Object(merged));
     }
 }
 
@@ -481,6 +511,25 @@ pub fn settle_order_fields(
     Ok(notes)
 }
 
+/// The checks of a new order, the same for `task.add`, `task.propose` and `task.approve`: the feature
+/// must be in the map, the risk comes from the scope and the hold paths, the min_trust rules hold, and
+/// a brief hash is a SHA 256 digest. Returns plain notes for what the hub changed on its own.
+pub fn settle_order(
+    row: &mut TaskRow,
+    body: &Value,
+    data_dir: &std::path::Path,
+) -> Result<Vec<String>, String> {
+    settle_feature(row, body, data_dir)?;
+    let notes = settle_order_fields(row, body, &risk::default_hold_paths())?;
+    if !row.brief_sha256.is_empty()
+        && (row.brief_sha256.len() != 64
+            || !row.brief_sha256.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err("brief_sha256 must be a 64-character hex SHA-256 digest".into());
+    }
+    Ok(notes)
+}
+
 fn require_orchestrator(ctx: &OpContext<'_>, op: &str) -> Result<(), String> {
     if !matches!(ctx.caller.role, Role::Orchestrator | Role::Hub) {
         return Err(format!("only an orchestrator may run `{op}`"));
@@ -509,6 +558,14 @@ pub fn on_op(
             // mistyped id is refused instead of creating a new task.
             let existing = bool_field(body, "existing").unwrap_or(false);
             let found = query_task(ctx.store.connection(), &id)?;
+            // A proposal is decided by task.approve, task.reject or task.withdraw, never replaced here.
+            if found.as_ref().is_some_and(|t| t.state == "proposed")
+                || str_field(body, "state").as_deref() == Some("proposed")
+            {
+                return Err(format!(
+                    "task `{id}`: the state proposed belongs to task.propose, decide a proposal with task.approve or task.reject"
+                ));
+            }
             if existing && found.is_none() {
                 return Err(format!("task `{id}` not found"));
             }
@@ -527,14 +584,7 @@ pub fn on_op(
             if row.state == "closed" && row.closed_at == 0 {
                 row.closed_at = now_sec;
             }
-            settle_feature(&mut row, body, &ctx.config().data_dir)?;
-            let notes = settle_order_fields(&mut row, body, &risk::default_hold_paths())?;
-            if !row.brief_sha256.is_empty()
-                && (row.brief_sha256.len() != 64
-                    || !row.brief_sha256.bytes().all(|b| b.is_ascii_hexdigit()))
-            {
-                return Err("brief_sha256 must be a 64-character hex SHA-256 digest".into());
-            }
+            let notes = settle_order(&mut row, body, &ctx.config().data_dir)?;
             if row.state.is_empty() {
                 row.state = if has_required_fields(&row) {
                     "ready".into()
@@ -584,6 +634,16 @@ pub fn on_op(
             }
             Ok(out)
         }
+        "task.propose" => propose::on_propose(ctx, body),
+        "task.approve" => {
+            require_orchestrator(ctx, op)?;
+            propose::on_approve(ctx, body)
+        }
+        "task.reject" => {
+            require_orchestrator(ctx, op)?;
+            propose::on_reject(ctx, body)
+        }
+        "task.withdraw" => propose::on_withdraw(ctx, body),
         "task.list" => {
             let state_filter = str_field(body, "state").filter(|s| !s.is_empty());
             let mine = bool_field(body, "mine").unwrap_or(false);

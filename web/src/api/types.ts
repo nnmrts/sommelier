@@ -87,6 +87,27 @@ export type WorkTask = {
   briefAvailable?: boolean;
 };
 
+export type ProposalState = "open" | "approved" | "rejected" | "withdrawn";
+
+/** A task a member proposed: open until the owner approves (it joins the graph) or rejects it. */
+export type ProposalItem = {
+  id: string;
+  title: string;
+  kind: string;
+  scope: string;
+  done: string;
+  feature?: string;
+  risk?: "low" | "normal" | "guarded";
+  proposer: string;
+  proposedAt: string;
+  state: ProposalState;
+  decidedBy?: string;
+  decidedAt?: string;
+  why?: string;
+  /** Sort key: seconds of the last step. */
+  at: number;
+};
+
 export type BusMessage = {
   id: number;
   at: string;
@@ -371,6 +392,7 @@ export type FactorySnapshot = {
   factory?: FactoryCapabilities;
   asOf: string;
   tasks: WorkTask[];
+  proposals: ProposalItem[];
   messages: BusMessage[];
   contributors: Contributor[];
   agentMachines: AgentMachine[];

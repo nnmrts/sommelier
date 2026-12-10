@@ -8,6 +8,7 @@ import type {
   DataSourceMode,
   FactorySnapshot,
   HubIdentity,
+  ProposalItem,
   SchedulerStatus,
   WorkTask,
 } from "./types";
@@ -26,6 +27,20 @@ export type CreateTaskInput = {
   kind?: string;
   risk?: "low" | "normal" | "guarded";
 };
+
+export type ProposeInput = {
+  title: string;
+  kind: string;
+  scope: string;
+  done: string;
+  brief: string;
+};
+
+/** The answer of the hub to one request sent by the dashboard. */
+export type OpResult = { ok: boolean; error?: string; id?: string };
+
+/** Longest proposal brief the dashboard sends: the request frame of the hub is 8 KiB. */
+export const MAX_PROPOSAL_BRIEF_BYTES = 6 * 1024;
 
 function isLiveApiSnapshot(payload: unknown): payload is ApiStateSnapshot {
   if (!payload || typeof payload !== "object") return false;
@@ -82,6 +97,8 @@ export function useSommelierData(previewRole: AccessRole) {
   const hubIdRef = useRef<number>(initialDemoSnapshot.hubId);
   const identityRef = useRef<HubIdentity | null>(null);
   const refreshTimerRef = useRef<number | null>(null);
+  const pendingRef = useRef(new Map<string, (result: OpResult) => void>());
+  const ridSeqRef = useRef(0);
 
   useEffect(() => {
     hubIdRef.current = snapshot.hubId;
@@ -220,6 +237,17 @@ export function useSommelierData(previewRole: AccessRole) {
         try {
           const frame = JSON.parse(event.data) as Record<string, unknown>;
           if (typeof frame.reply === "string") {
+            const settle = typeof frame.rid === "string" ? pendingRef.current.get(frame.rid) : undefined;
+            if (settle && typeof frame.rid === "string") {
+              pendingRef.current.delete(frame.rid);
+              const task = frame.task as Record<string, unknown> | undefined;
+              settle({
+                ok: frame.ok === true,
+                error: typeof frame.error === "string" ? frame.error : undefined,
+                id: typeof task?.id === "string" ? task.id : undefined,
+              });
+              return;
+            }
             if (frame.reply === "whoami" && frame.ok === true) {
               setIdentity({
                 name: typeof frame.name === "string" ? frame.name : "public",
@@ -499,6 +527,165 @@ export function useSommelierData(previewRole: AccessRole) {
     }
   }, [effectiveRole, snapshot.scheduler.activePauses, source]);
 
+  /** Sends one request over the live stream and waits for its answer. */
+  const sendOp = useCallback((payload: Record<string, unknown>): Promise<OpResult> => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      return Promise.resolve({ ok: false, error: "Not connected to the hub. Reload and try again." });
+    }
+    ridSeqRef.current += 1;
+    const rid = `ui-op-${ridSeqRef.current}`;
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        pendingRef.current.delete(rid);
+        resolve({ ok: false, error: "The hub did not answer in time." });
+      }, 10000);
+      pendingRef.current.set(rid, (result) => {
+        window.clearTimeout(timer);
+        resolve(result);
+      });
+      ws.send(JSON.stringify({ ...payload, rid }));
+    });
+  }, []);
+
+  const canPropose = effectiveRole === "Member" || effectiveRole === "Orchestrator";
+
+  const proposeTask = useCallback(
+    async (input: ProposeInput): Promise<OpResult> => {
+      if (!canPropose) return { ok: false, error: "Sign in as a member to propose a task." };
+      if (new TextEncoder().encode(input.brief).length > MAX_PROPOSAL_BRIEF_BYTES) {
+        return {
+          ok: false,
+          error: "The brief is too long for one request (6 KB). Link an issue for the details.",
+        };
+      }
+      if (source === "live") {
+        return sendOp({
+          op: "task.propose",
+          title: input.title,
+          kind: input.kind,
+          scope: input.scope,
+          done_when: input.done,
+          brief: input.brief,
+        });
+      }
+      const slug =
+        input.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 32) || "proposal";
+      const id = snapshot.proposals.some((p) => p.id === slug) ? `${slug}-${Date.now() % 1000}` : slug;
+      const proposal: ProposalItem = {
+        id,
+        title: input.title,
+        kind: input.kind,
+        scope: input.scope,
+        done: input.done,
+        risk: "normal",
+        proposer: identity?.name || "mira",
+        proposedAt: "just now",
+        state: "open",
+        at: Date.now() / 1000,
+      };
+      setSnapshot((prev) => ({
+        ...prev,
+        proposals: [proposal, ...prev.proposals],
+        briefs: { ...prev.briefs, [id]: input.brief },
+      }));
+      return { ok: true, id };
+    },
+    [canPropose, identity?.name, sendOp, snapshot.proposals, source],
+  );
+
+  /** Marks a proposal decided in the demo, where no hub answers. */
+  const decideLocally = useCallback(
+    (id: string, state: ProposalItem["state"], why?: string) => {
+      setSnapshot((prev) => {
+        const proposal = prev.proposals.find((p) => p.id === id);
+        const proposals = prev.proposals.map((p) =>
+          p.id === id
+            ? { ...p, state, why, decidedBy: identity?.name || "mira", decidedAt: "just now", at: Date.now() / 1000 }
+            : p,
+        );
+        if (state !== "approved" || !proposal) return { ...prev, proposals };
+        const customCount = prev.tasks.length - initialDemoSnapshot.tasks.length;
+        const task: WorkTask = {
+          id: proposal.id,
+          title: proposal.title,
+          scope: proposal.scope,
+          done: proposal.done,
+          kind: proposal.kind,
+          risk: proposal.risk,
+          state: "Ready",
+          priority: "Normal",
+          minTrust: 2,
+          attempt: 1,
+          maxAttempts: 3,
+          briefAvailable: true,
+          x: 105 + (Math.max(0, customCount) % 3) * 450,
+          y: 640 + Math.floor(Math.max(0, customCount) / 3) * 190,
+        };
+        return { ...prev, proposals, tasks: [...prev.tasks, task] };
+      });
+    },
+    [identity?.name],
+  );
+
+  const approveProposal = useCallback(
+    async (id: string, priority: string): Promise<OpResult> => {
+      if (effectiveRole !== "Orchestrator") return { ok: false, error: "Only the owner approves." };
+      if (source === "live") return sendOp({ op: "task.approve", id, priority: priority.toLowerCase() });
+      decideLocally(id, "approved");
+      return { ok: true, id };
+    },
+    [decideLocally, effectiveRole, sendOp, source],
+  );
+
+  const rejectProposal = useCallback(
+    async (id: string, why: string): Promise<OpResult> => {
+      if (effectiveRole !== "Orchestrator") return { ok: false, error: "Only the owner rejects." };
+      if (source === "live") return sendOp({ op: "task.reject", id, why });
+      decideLocally(id, "rejected", why);
+      return { ok: true, id };
+    },
+    [decideLocally, effectiveRole, sendOp, source],
+  );
+
+  const withdrawProposal = useCallback(
+    async (id: string): Promise<OpResult> => {
+      if (source === "live") return sendOp({ op: "task.withdraw", id });
+      decideLocally(id, "withdrawn");
+      return { ok: true, id };
+    },
+    [decideLocally, sendOp, source],
+  );
+
+  const fetchProposalBrief = useCallback(
+    async (id: string): Promise<BriefResult> => {
+      if (source === "live") {
+        try {
+          const res = await fetch(`/api/proposal/${encodeURIComponent(id)}`, {
+            credentials: "same-origin",
+            cache: "no-store",
+          });
+          if (res.ok) return { status: "ok", content: await res.text() };
+          if (res.status === 401 || res.status === 403) {
+            return { status: "auth-required", content: "Sign in to read this brief." };
+          }
+          return { status: "not-found", content: "This proposal has no brief on the hub any more." };
+        } catch {
+          return { status: "not-found", content: "The hub could not be reached." };
+        }
+      }
+      const text = snapshot.briefs[id];
+      return text
+        ? { status: "ok", content: text }
+        : { status: "not-found", content: "No brief stored for this proposal." };
+    },
+    [snapshot.briefs, source],
+  );
+
   const fetchBrief = useCallback(
     async (taskId: string): Promise<BriefResult> => {
       if (source === "live") {
@@ -561,5 +748,11 @@ export function useSommelierData(previewRole: AccessRole) {
     ackAlert,
     togglePauseAll,
     fetchBrief,
+    canPropose,
+    proposeTask,
+    approveProposal,
+    rejectProposal,
+    withdrawProposal,
+    fetchProposalBrief,
   };
 }

@@ -160,12 +160,15 @@ pub enum OpWho {
 /// `None` for an op that another module owns and checks itself.
 pub fn op_who(op: &str) -> Option<OpWho> {
     Some(match op {
-        "task.add" | "task.cancel" | "task.requeue" => OpWho::Orchestrator,
+        "task.add" | "task.cancel" | "task.requeue" | "task.approve" | "task.reject" => {
+            OpWho::Orchestrator
+        }
+        "task.withdraw" => OpWho::Own,
         "task.checkpoint" | "task.done" | "task.stuck" | "task.handover" | "task.decline" => {
             OpWho::Holder
         }
         "task.list" | "task.show" | "task.next" | "task.work" | "task.offers" | "task.ask"
-        | "task.heartbeat" => OpWho::Anyone,
+        | "task.heartbeat" | "task.propose" => OpWho::Anyone,
         "land.result" | "land.next" => OpWho::Lander,
         "land.approve" => OpWho::Orchestrator,
         "land.branch_upsert" | "land.sweep" | "run.sweep" => OpWho::Lander,
@@ -243,6 +246,10 @@ mod tests {
     fn the_ops_of_the_task_and_land_families_have_an_answer() {
         assert_eq!(op_who("task.stuck"), Some(OpWho::Holder));
         assert_eq!(op_who("task.add"), Some(OpWho::Orchestrator));
+        assert_eq!(op_who("task.approve"), Some(OpWho::Orchestrator));
+        assert_eq!(op_who("task.reject"), Some(OpWho::Orchestrator));
+        assert_eq!(op_who("task.propose"), Some(OpWho::Anyone));
+        assert_eq!(op_who("task.withdraw"), Some(OpWho::Own));
         assert_eq!(op_who("land.result"), Some(OpWho::Lander));
         assert_eq!(op_who("land.next"), Some(OpWho::Lander));
         assert_eq!(op_who("land.approve"), Some(OpWho::Orchestrator));

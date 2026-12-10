@@ -12,10 +12,13 @@ Usage: affected-crates.py CHANGED_FILES PASS_CACHE GPU_CRATES EXTRA FINGERPRINT_
 Runs in the worktree at the batch tip. Prints three lines: "test: ...", "gpu: ..." and
 "cached: ...". A crate is affected when a changed file lies in its folder or in one of its EXTRA
 paths, or when it depends (normal, dev or build) on an affected crate. Changes to the workspace's
-own build inputs (root Cargo.toml, Cargo.lock, toolchain, .cargo/, lint configs) affect every crate.
+own build inputs (root Cargo.toml, Cargo.lock, toolchain, .cargo/, lint configs) affect every crate,
+and so does any other file outside every crate folder, unless SOMMELIER_UNREAD_PATHS says no crate
+reads it (space separated words: "dir/" for a folder, "*.ext" for a file type).
 A crate is left out when its fingerprint is in PASS_CACHE: the fingerprint covers the git trees of
-its folder, its EXTRA paths and every workspace crate it depends on, the global build inputs and
-the compiler version, so the same code with the same compiler has passed before.
+its folder, its EXTRA paths and every workspace crate it depends on, the global build inputs, the
+compiler version and the OS build (which carries the GPU driver), so the same code with the same
+compiler on the same system has passed before.
 Exit 2 on any problem; the lander then tests the whole workspace as before.
 """
 
@@ -38,6 +41,20 @@ def tree(path):
     r = subprocess.run(["git", "rev-parse", "HEAD:" + path if path != "." else "HEAD^{tree}"],
                        capture_output=True, text=True)
     return r.stdout.strip() if r.returncode == 0 else "-"
+
+
+def system():
+    """The OS and its build: a macOS update brings a new GPU driver."""
+    try:
+        return run("sw_vers")
+    except (OSError, subprocess.CalledProcessError):
+        return " ".join(os.uname())
+
+
+def unread(path, word):
+    if word.startswith("*."):
+        return path.endswith(word[1:])
+    return under(path, word)
 
 
 def under(path, folder):
@@ -66,6 +83,7 @@ def main(changed_file, cache_file, gpu_words, extra_words, fp_out):
         if name in pkgs and path:
             extra.setdefault(name, []).append(path)
 
+    unread_words = os.environ.get("SOMMELIER_UNREAD_PATHS", "").split()
     changed = [l.strip() for l in open(changed_file) if l.strip()]
     direct = set()
     every = False
@@ -74,11 +92,18 @@ def main(changed_file, cache_file, gpu_words, extra_words, fp_out):
         if owners:
             # The deepest folder owns the file (a crate may sit inside another crate's folder).
             direct.add(max(owners, key=lambda n: len(pkgs[n]["dir"])))
-        elif f in GLOBAL or any(f.startswith(g) for g in GLOBAL if g.endswith("/")):
-            every = True
+        hit = False
         for n, paths in extra.items():
             if any(under(f, p) for p in paths):
                 direct.add(n)
+                # "." (the whole repository) says nothing about who else reads the file.
+                hit = hit or any(p not in ("", ".") and under(f, p) for p in paths)
+        if owners:
+            continue
+        if f in GLOBAL or any(f.startswith(g) for g in GLOBAL if g.endswith("/")):
+            every = True
+        elif not hit and not any(unread(f, w) for w in unread_words):
+            every = True
 
     affected = set(pkgs) if every else set(direct)
     grew = True
@@ -97,7 +122,7 @@ def main(changed_file, cache_file, gpu_words, extra_words, fp_out):
                 closure(d, seen)
         return seen
 
-    rustc = run("rustc", "-vV")
+    rustc = run("rustc", "-vV") + system()
     glob = "".join(f"{g}={tree(g.rstrip('/'))};" for g in GLOBAL)
 
     def fingerprint(n):

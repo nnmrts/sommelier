@@ -717,10 +717,15 @@ fn redaction_keeps_what_the_public_may_see() {
             {"kind": "FACT", "topic": "spend/o", "body": "x"},
             {"kind": "CHAT", "topic": "quota/talk", "body": "x"},
             {"kind": "FACT", "topic": "key/m1", "body": "x"}
-        ]
+        ],
+        "features": [{"id": "graphics.present", "state": {"macos/apple m 4": "works"}}],
+        "matrix_blocks": {"kept": false, "text": "no blocks"}
     });
     redact_state(&mut state);
     assert!(state.get("quota").is_none());
+    // The feature map is public: it comes from the project repository and the public matrix.
+    assert_eq!(state["features"][0]["id"], "graphics.present");
+    assert_eq!(state["matrix_blocks"]["kept"], false);
     assert_eq!(
         state["pools"][0],
         json!({"pool": "p", "window": "5h", "state": "open", "resets_at": 5})

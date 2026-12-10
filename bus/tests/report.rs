@@ -701,6 +701,11 @@ fn validate_accepts_a_good_report() {
     let mut r = report("run1", "m1", Outcome::Fails);
     r.first_error = Some("device_removed".into());
     assert_eq!(validate_report(&r, &ReportLimits::default()), Ok(()));
+    // A Mac runs the title through a compatibility layer and reports as macos.
+    let mut r = report("run1", "m1", Outcome::Works);
+    r.machine.os = "macos".into();
+    r.machine.gpu = "apple m4".into();
+    assert_eq!(validate_report(&r, &ReportLimits::default()), Ok(()));
 }
 
 #[test]
@@ -714,7 +719,7 @@ fn validate_refuses_each_bad_case() {
     refused(|r| r.build = "a".repeat(65), "report.build");
     refused(|r| r.profile = "p;q".into(), "report.profile");
     refused(|r| r.scenario = "s\n".into(), "report.scenario");
-    refused(|r| r.machine.os = "macos".into(), "report.machine.os");
+    refused(|r| r.machine.os = "darwin".into(), "report.machine.os");
     refused(|r| r.machine.gpu = "  ".into(), "report.machine.gpu");
     refused(
         |r| r.machine.driver = "see /home/someone/x".into(),

@@ -263,7 +263,13 @@ pub fn machine_class_with(probe: &dyn Probe, gpu_override: Option<&str>) -> Mach
         }
         Err(_) => 0,
     };
-    let os = if cfg!(windows) { "windows" } else { "linux" };
+    let os = if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    };
     let build = System::os_version()
         .or_else(|_| System::kernel_version())
         .unwrap_or_else(|_| "unknown".into());

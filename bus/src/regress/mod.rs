@@ -11,6 +11,7 @@
 //! - `RegressModule` implementing `StoreModule` (`schema()`, `apply(tx, message)`, `api(state)`)
 //! - TSV and JSON metric parsers for `metrics.tsv` and `FACT` messages (`metric/<sha>/<machine_class>`)
 
+pub mod ops;
 pub mod rule;
 pub mod schema;
 
@@ -78,7 +79,10 @@ impl StoreModule for RegressModule {
     }
 
     fn apply(&self, tx: &Transaction<'_>, msg: &Message) -> Result<(), String> {
-        apply_regress_message(tx, msg, &self.rules)
+        if msg.kind != Kind::Fact || !msg.topic.starts_with("metric/") {
+            return Ok(());
+        }
+        apply_regress_message(tx, msg, &rules_with_file(tx, &self.rules))
     }
 
     fn api(
@@ -87,8 +91,40 @@ impl StoreModule for RegressModule {
         now_sec: u64,
         state: &mut Map<String, Value>,
     ) -> Result<(), String> {
-        build_regress_api(conn, now_sec, &self.rules, state)
+        build_regress_api(conn, now_sec, &rules_with_file(conn, &self.rules), state)
     }
+}
+
+/// A file in the hub data folder with more regression rules: one `[<metric>]` table per metric, with the
+/// keys of `[regress.<metric>]` (direction, worse_pct, min_runs, confirm_runs, baseline_commits,
+/// noise_mads). The hub reads it whenever it projects a metric or builds the state, so a change applies
+/// without a restart. A missing or broken file adds nothing.
+pub const RULES_FILE: &str = "regress.toml";
+
+/// `base` with the rules of [`RULES_FILE`] in the data folder of `conn`. A rule of the file wins.
+pub fn rules_with_file(
+    conn: &Connection,
+    base: &BTreeMap<String, RegressRule>,
+) -> BTreeMap<String, RegressRule> {
+    let mut rules = base.clone();
+    let Some(dir) = crate::report::side::data_dir_of(conn) else {
+        return rules;
+    };
+    let Ok(raw) = std::fs::read_to_string(dir.join(RULES_FILE)) else {
+        return rules;
+    };
+    let Ok(table) = toml::from_str::<toml::Table>(&raw) else {
+        return rules;
+    };
+    let Ok(v) = serde_json::to_value(&table) else {
+        return rules;
+    };
+    for (name, rule) in parse_regress_rules_from_value(&json!({ "regress": v })) {
+        if table.contains_key(&name) {
+            rules.insert(name, rule);
+        }
+    }
+    rules
 }
 
 /// Ensures the `METRIC` and `BASELINE` tables exist in `conn`.
@@ -652,6 +688,25 @@ mod tests {
             baseline_commits: 5,
             noise_mads: 3.0,
         }
+    }
+
+    #[test]
+    fn the_rules_file_of_the_data_folder_adds_and_overrides_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open(dir.path().join("state.db")).unwrap();
+        let base = default_regress_rules();
+        assert_eq!(rules_with_file(&conn, &base), base);
+        std::fs::write(
+            dir.path().join(RULES_FILE),
+            "[fps_median]\nmin_runs = 1\n[spikes]\ndirection = \"lower_is_better\"\nmin_runs = 1\n",
+        )
+        .unwrap();
+        let rules = rules_with_file(&conn, &base);
+        assert_eq!(rules["fps_median"].min_runs, 1);
+        assert_eq!(rules["spikes"].direction, Direction::LowerIsBetter);
+        assert_eq!(rules.len(), 2);
+        std::fs::write(dir.path().join(RULES_FILE), "not toml [").unwrap();
+        assert_eq!(rules_with_file(&conn, &base), base);
     }
 
     #[test]

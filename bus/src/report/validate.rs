@@ -85,8 +85,8 @@ pub fn validate_report(r: &Report, limits: &ReportLimits) -> Result<(), String> 
             ));
         }
     }
-    if r.machine.os != "windows" && r.machine.os != "linux" {
-        return Err("report.machine.os must be `windows` or `linux`".to_string());
+    if !super::types::OSES.contains(&r.machine.os.as_str()) {
+        return Err("report.machine.os must be `windows`, `linux` or `macos`".to_string());
     }
     if r.machine.gpu.trim().is_empty() || r.machine.gpu.len() > 128 {
         return Err("report.machine.gpu must be 1 to 128 characters".to_string());

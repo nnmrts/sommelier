@@ -85,10 +85,9 @@ impl Needs {
         };
         let os = text("os")?;
         if let Some(os) = &os
-            && os != "windows"
-            && os != "linux"
+            && !super::types::OSES.contains(&os.as_str())
         {
-            return Err("`needs.os` must be `windows` or `linux`".into());
+            return Err("`needs.os` must be `windows`, `linux` or `macos`".into());
         }
         Ok(Needs {
             os,

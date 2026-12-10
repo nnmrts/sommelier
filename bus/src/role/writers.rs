@@ -156,7 +156,7 @@ pub enum OpWho {
     Hub,
 }
 
-/// Who may call a module op of the task, land, run, plan, pause, resume, role and alert families.
+/// Who may call a module op of the task, land, run, plan, pause, resume, role, alert and metric families.
 /// `None` for an op that another module owns and checks itself.
 pub fn op_who(op: &str) -> Option<OpWho> {
     Some(match op {
@@ -174,6 +174,7 @@ pub fn op_who(op: &str) -> Option<OpWho> {
         "plan.dry" | "plan.run" | "plan.explain" => OpWho::Anyone,
         "plan.pause" | "plan.resume" | "pause" | "resume" => OpWho::Orchestrator,
         "role.list" | "role.check" => OpWho::Anyone,
+        "metric.add" => OpWho::Orchestrator,
         _ => return None,
     })
 }
@@ -247,6 +248,7 @@ mod tests {
         assert_eq!(op_who("land.approve"), Some(OpWho::Orchestrator));
         assert_eq!(op_who("run.register"), Some(OpWho::Own));
         assert_eq!(op_who("pause"), Some(OpWho::Orchestrator));
+        assert_eq!(op_who("metric.add"), Some(OpWho::Orchestrator));
         assert_eq!(op_who("quota.report"), None);
     }
 

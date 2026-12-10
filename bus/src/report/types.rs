@@ -6,10 +6,13 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// The operating systems a test machine may name. macOS runs Windows titles through a compatibility layer.
+pub const OSES: [&str; 3] = ["windows", "linux", "macos"];
+
 /// The hardware and system class of a test machine. Free text fields are lower case and trimmed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineClass {
-    /// `windows` or `linux`.
+    /// `windows`, `linux` or `macos` ([`OSES`]).
     pub os: String,
     pub os_build: String,
     /// GPU model as the driver names it, for example `rtx 4080`.

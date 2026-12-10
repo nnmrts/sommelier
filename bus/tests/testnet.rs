@@ -1100,3 +1100,51 @@ async fn the_command_checks_its_arguments_before_it_does_anything() {
     assert!(e.contains("unknown argument"), "{e}");
     assert!(sommelier::cli::test::help().contains("--repo"));
 }
+
+#[tokio::test]
+async fn a_lander_posts_mac_reports_and_metrics_with_its_token() {
+    let hub = start().await;
+    // A token member reports without a signature, from a Mac.
+    let order = client::request_ok(
+        &hub.orch(),
+        json!({"op": "test.order", "build": B1, "channel": "main", "profile": "dock_trees",
+               "scenario": "suite", "wanted": 1}),
+    )
+    .await
+    .unwrap();
+    let id = order["id"].as_str().unwrap().to_owned();
+    let mac = machine("macos", "apple m4 macos 26");
+    let v = client::request_ok(
+        &hub.orch(),
+        json!({"op": "test.next", "machine": mac, "profiles": ["dock_trees"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(v["order"]["id"], id.as_str());
+    let mut r = report_for(&hub.order(&id), "orch", Outcome::Works);
+    r.machine = serde_json::from_value(mac).unwrap();
+    client::request_ok(&hub.orch(), json!({"op": "report.send", "report": r}))
+        .await
+        .unwrap();
+    let state = state(&hub).await;
+    let cell = &state["matrix"][0];
+    assert_eq!(cell["profile"], "dock_trees");
+    assert_eq!(cell["machine_key"], "macos/apple m 4 macos 26");
+
+    // Metrics: the orchestrator only, judged by the rules file of the data folder.
+    std::fs::write(
+        hub.dir.path().join(sommelier::regress::RULES_FILE),
+        "[spikes]\ndirection = \"lower\"\nmin_runs = 1\n",
+    )
+    .unwrap();
+    let body = json!({"op": "metric.add", "sha": B1, "machine_class": "m4-macos26",
+        "rows": [{"scenario": "dock_trees", "name": "spikes", "value": 2.0}]});
+    assert!(refused(&hub.alice(), body.clone()).await.contains("orchestrator"));
+    client::request_ok(&hub.orch(), body).await.unwrap();
+    assert_eq!(hub.facts("metric/").len(), 1);
+    let state = state(&hub).await;
+    let checks = state["regress"]["checks"].as_array().unwrap();
+    let check = checks.iter().find(|c| c["metric"] == "spikes").expect("a check");
+    assert_eq!(check["status"], "baseline_good");
+    assert_eq!(check["machine_class"], "m4-macos26");
+}

@@ -196,7 +196,7 @@ pub const PUBLIC_ALERT_CODES: [&str; 14] = [
 
 /// The keys of `/api/state` the public view carries. Everything else is dropped, so a key that a later
 /// module adds stays private until it is listed here.
-pub const PUBLIC_STATE_KEYS: [&str; 26] = [
+pub const PUBLIC_STATE_KEYS: [&str; 28] = [
     "hub",
     "as_of",
     "members",
@@ -223,6 +223,10 @@ pub const PUBLIC_STATE_KEYS: [&str; 26] = [
     "policies",
     "pools",
     "baselines",
+    // The feature map comes from a file of the public project repository; its states derive from the
+    // public matrix. `matrix_blocks` says only whether the front door keeps address blocks.
+    "features",
+    "matrix_blocks",
 ];
 
 /// A key name of an alert body that holds a meter value.

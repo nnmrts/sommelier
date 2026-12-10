@@ -193,6 +193,7 @@ pub fn on_op(
         op if op.starts_with("verify.") => crate::verify::ops::on_op(ctx, op, body),
         op if op.starts_with("review.") => crate::review::ops::on_op(ctx, op, body),
         op if op.starts_with("stamp.") => crate::stamp::ops::on_op(ctx, op, body),
+        op if op.starts_with("metric.") => crate::regress::ops::on_op(ctx, op, body),
         op if op.starts_with("report.") || op.starts_with("test.") => {
             crate::report::ops::on_op(ctx, op, body)
         }
@@ -208,7 +209,7 @@ pub fn on_op(
             crate::cli::alerts::on_op(ctx, op, body)
         }
         other => Err(format!(
-            "unknown op `{other}` (send, heartbeat, whoami, claims, who, idle, roster, log, quota.report, key.*, submit.*, verify.*, review.*, stamp.*, report.*, test.*, task.*, land.*, run.*, plan.*, role.*, alert.*)"
+            "unknown op `{other}` (send, heartbeat, whoami, claims, who, idle, roster, log, quota.report, key.*, submit.*, verify.*, review.*, stamp.*, metric.*, report.*, test.*, task.*, land.*, run.*, plan.*, role.*, alert.*)"
         )),
     }
 }

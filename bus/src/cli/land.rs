@@ -14,7 +14,7 @@ const LAND_USAGE: &str = "\
 usage:
   sommelier land enqueue REF SHA [--task ID] [--priority P] [--json]
   sommelier land next [--limit N] [--claim] [--batch-id ID] [--base-sha SHA] [--json]
-  sommelier land result BATCH --result R [--ref REF] [--sha SHA] [--base-sha SHA] [--verifications N] [--fail-step S] [--fail-class C] [--log TEXT] [--json]
+  sommelier land result BATCH --result R [--ref REF] [--sha SHA] [--task ID] [--base-sha SHA] [--verifications N] [--fail-step S] [--fail-class C] [--log TEXT] [--json]
   sommelier land approve REF SHA [--by NAME] [--json]
   sommelier land list [--state S] [--json]
   sommelier land sweep [--repo DIR] [--orphan-hours N] [--keep-days N] [--dry-run] [--json]
@@ -247,6 +247,7 @@ async fn cmd_result(args: &[String]) -> Result<ExitCode, String> {
             "result",
             "ref",
             "sha",
+            "task",
             "base-sha",
             "verifications",
             "fail-step",
@@ -274,6 +275,7 @@ async fn cmd_result(args: &[String]) -> Result<ExitCode, String> {
             "result": result,
             "ref": a.get("ref").unwrap_or(""),
             "sha": a.get("sha").unwrap_or(""),
+            "task": a.get("task").unwrap_or(""),
             "base_sha": a.get("base-sha").unwrap_or(""),
             "verifications": verifications,
             "fail_step": a.get("fail-step").unwrap_or(""),
@@ -287,6 +289,9 @@ async fn cmd_result(args: &[String]) -> Result<ExitCode, String> {
     } else {
         let n = resp["updated"].as_array().map_or(0, Vec::len);
         println!("ok land result: {result} ({n} entries updated)");
+        for t in resp["closed_tasks"].as_array().into_iter().flatten() {
+            println!("closed task {}", t.as_str().unwrap_or(""));
+        }
     }
     Ok(exit::code(exit::OK))
 }

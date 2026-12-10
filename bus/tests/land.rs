@@ -445,3 +445,172 @@ fn swarm_scripts_omit_local_run_folder_and_claim_no_blind_batch() {
         "lander.sh must not blindly claim bus items unrelated to the local file queue"
     );
 }
+
+/// A task row the hub wrote, in `state`, on `branch`, delivered as `result_ref`.
+fn put_task(store: &mut Store, id: u64, task: &str, state: &str, branch: &str, result_ref: &str) {
+    let body = json!({
+        "v": 1, "task": task, "state": state, "branch": branch, "result_ref": result_ref,
+        "result_sha": "feed0001", "attempt": 1,
+    });
+    store
+        .apply(&make_msg(
+            id,
+            "hub",
+            Role::Hub,
+            Kind::TaskUpdate,
+            &format!("task/{task}"),
+            &body.to_string(),
+            vec![],
+        ))
+        .unwrap();
+}
+
+fn task_state(store: &Store, id: &str) -> (String, u64) {
+    let t = sommelier::task::query_task(store.connection(), id)
+        .unwrap()
+        .unwrap();
+    (t.state, t.closed_at)
+}
+
+/// Runs `land.result` as the orchestrator and returns the ids of the tasks it closed.
+fn land_result(store: &mut Store, body: Value) -> Vec<String> {
+    // Ids go on from the store's cursor, so a second call is applied too.
+    let mut next_id = store.cursor().unwrap();
+    let mut emit = |s: &mut Store, mut msg: Message| -> Result<u64, String> {
+        next_id += 1;
+        msg.id = next_id;
+        assert!(s.apply(&msg)?, "message {} not applied", msg.id);
+        Ok(msg.id)
+    };
+    let caller = OpCaller {
+        name: "owner".into(),
+        role: Role::Orchestrator,
+        trust: "owner",
+    };
+    let mut ctx = OpContext::new(caller, store, 1_764_000_000_000, &mut emit);
+    let out = on_op(&mut ctx, "land.result", &body).unwrap();
+    out["closed_tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn landed_result_closes_the_task_of_the_landing_row() {
+    let dir = TempDir::new().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    put_task(&mut store, 1, "t-row", "delivered", "", "");
+    // A trusted READY names the task on the landing row.
+    store
+        .apply(&make_msg(
+            2,
+            "coord",
+            Role::Orchestrator,
+            Kind::Ready,
+            "status",
+            "ready",
+            vec!["branch:origin/other/name", "sha:abcd0001", "task:t-row"],
+        ))
+        .unwrap();
+    let closed = land_result(
+        &mut store,
+        json!({ "batch_id": "b-1", "result": "landed", "ref": "origin/other/name", "sha": "abcd0001" }),
+    );
+    assert_eq!(closed, vec!["t-row".to_owned()]);
+    assert_eq!(
+        task_state(&store, "t-row"),
+        ("closed".into(), 1_764_000_000)
+    );
+}
+
+#[test]
+fn landed_result_closes_the_task_named_by_task_field() {
+    let dir = TempDir::new().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    put_task(
+        &mut store,
+        1,
+        "share",
+        "landing",
+        "work/share",
+        "work/share",
+    );
+    let closed = land_result(
+        &mut store,
+        json!({ "batch_id": "b-2", "result": "landed", "ref": "origin/work/share-2", "sha": "abcd0002", "task": "share" }),
+    );
+    assert_eq!(closed, vec!["share".to_owned()]);
+    assert_eq!(task_state(&store, "share").0, "closed");
+    let rows = query_landings(store.connection()).unwrap();
+    assert_eq!(rows[0].task_id, "share");
+}
+
+#[test]
+fn landed_result_closes_the_task_by_branch_for_old_clients() {
+    let dir = TempDir::new().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    // One task names the branch, the other only delivered on it.
+    put_task(
+        &mut store,
+        1,
+        "by-branch",
+        "delivered",
+        "work/by-branch",
+        "",
+    );
+    put_task(&mut store, 2, "by-ref", "delivered", "", "work/by-ref");
+    // The body of an old client: no `task`.
+    let closed = land_result(
+        &mut store,
+        json!({ "batch_id": "b-3", "result": "landed", "ref": "origin/work/by-branch", "sha": "abcd0003",
+                "base_sha": "", "verifications": 1, "fail_step": "", "fail_class": "", "log": "" }),
+    );
+    assert_eq!(closed, vec!["by-branch".to_owned()]);
+    let closed = land_result(
+        &mut store,
+        json!({ "batch_id": "b-4", "result": "landed", "ref": "refs/remotes/origin/work/by-ref", "sha": "abcd0004" }),
+    );
+    assert_eq!(closed, vec!["by-ref".to_owned()]);
+    assert_eq!(task_state(&store, "by-branch").0, "closed");
+    assert_eq!(task_state(&store, "by-ref").0, "closed");
+}
+
+#[test]
+fn landed_result_leaves_other_states_unknown_refs_and_failures_alone() {
+    let dir = TempDir::new().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    put_task(&mut store, 1, "running", "running", "work/running", "");
+    put_task(&mut store, 2, "done", "closed", "work/done", "work/done");
+    put_task(
+        &mut store,
+        3,
+        "waiting",
+        "delivered",
+        "work/waiting",
+        "work/waiting",
+    );
+
+    for (ref_name, task) in [
+        ("origin/work/running", ""),
+        ("origin/work/nobody", ""),
+        ("origin/work/x", "no-such-task"),
+        ("origin/work/y", "running"),
+    ] {
+        let closed = land_result(
+            &mut store,
+            json!({ "batch_id": "b-5", "result": "landed", "ref": ref_name, "sha": "abcd0005", "task": task }),
+        );
+        assert!(closed.is_empty(), "{ref_name} closed {closed:?}");
+    }
+    let closed = land_result(
+        &mut store,
+        json!({ "batch_id": "b-6", "result": "failed", "ref": "origin/work/waiting", "sha": "abcd0006" }),
+    );
+    assert!(closed.is_empty());
+
+    assert_eq!(task_state(&store, "running").0, "running");
+    assert_eq!(task_state(&store, "done").0, "closed");
+    assert_eq!(task_state(&store, "waiting"), ("delivered".into(), 0));
+}

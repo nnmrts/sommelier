@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use crate::hooks::OpContext;
 use crate::msg::{Kind, Message, Role};
 use crate::store::StoreModule;
-use crate::task::{query_leases, query_tasks};
+use crate::task::{TaskRow, TaskState, query_leases, query_task, query_tasks};
 use crate::time::{parse_ms, rfc3339};
 
 pub use schema::{
@@ -355,6 +355,83 @@ pub fn queue_fact(row: &LandingRow, now_ms: u64) -> Message {
     )
 }
 
+/// The task a landed row closes, if it is still `delivered` or `landing`. The row's `task_id` names it, else the
+/// task whose branch is the landed ref without its remote (`origin/work/x` is `work/x`). A name that matches
+/// several open tasks closes none.
+fn landed_task(conn: &Connection, row: &LandingRow) -> Result<Option<TaskRow>, String> {
+    let open = |t: &TaskRow| {
+        matches!(
+            TaskState::parse(&t.state),
+            Some(TaskState::Delivered | TaskState::Landing)
+        )
+    };
+    if !row.task_id.is_empty() {
+        return Ok(query_task(conn, &row.task_id)?.filter(open));
+    }
+    let tasks: Vec<TaskRow> = query_tasks(conn)?.into_iter().filter(open).collect();
+    // The exact name first, then the name without its remote.
+    for name in branch_names(&row.ref_name) {
+        let mut found: Vec<&TaskRow> = tasks
+            .iter()
+            .filter(|t| t.branch == name || t.result_ref == name)
+            .collect();
+        match found.len() {
+            0 => continue,
+            1 => return Ok(found.pop().cloned()),
+            _ => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
+/// The names a landed ref may have as a task branch, in order: the ref itself, then the ref without
+/// `refs/heads/`, `refs/remotes/REMOTE/` or a leading `REMOTE/`.
+fn branch_names(ref_name: &str) -> Vec<String> {
+    let r = ref_name.trim();
+    if r.is_empty() || r.starts_with(BUNDLE_REF_PREFIX) {
+        return Vec::new();
+    }
+    let mut out = vec![r.to_owned()];
+    let short = if let Some(rest) = r.strip_prefix("refs/heads/") {
+        Some(rest)
+    } else if let Some(rest) = r.strip_prefix("refs/remotes/") {
+        rest.split_once('/').map(|(_, b)| b)
+    } else {
+        r.split_once('/').map(|(_, b)| b)
+    };
+    if let Some(b) = short.filter(|b| !b.is_empty()) {
+        out.push(b.to_owned());
+    }
+    out
+}
+
+/// The hub's TASK_UPDATE that closes `task` because `row` landed.
+fn close_task_msg(task: &TaskRow, row: &LandingRow, by: &str, now_sec: u64, ts: &str) -> Message {
+    Message {
+        id: 0,
+        ts: ts.to_owned(),
+        from: "hub".into(),
+        role: Role::Hub,
+        kind: Kind::TaskUpdate,
+        topic: format!("task/{}", task.id),
+        body: json!({
+            "v": 1,
+            "task": task.id,
+            "prev": task.state,
+            "state": "closed",
+            "attempt": task.attempt,
+            "by": by,
+            "reason": "landed",
+            "closed_at": now_sec,
+            "landed_ref": row.ref_name,
+            "landed_sha": row.sha,
+        })
+        .to_string(),
+        refs: vec!["state:closed".into(), row.ref_name.clone(), row.sha.clone()],
+        to: Vec::new(),
+    }
+}
+
 fn query_open_alert_keys(conn: &Connection, code: &str) -> Result<BTreeSet<String>, String> {
     let mut stmt = conn
         .prepare("SELECT key FROM ALERT WHERE code = ?1 AND state != 'closed'")
@@ -505,6 +582,8 @@ pub fn on_op(
 
             let specific_ref = str_field(body, "ref").filter(|s| !s.is_empty());
             let specific_sha = str_field(body, "sha").filter(|s| !s.is_empty());
+            // The task of a per-ref result, for a landing row that names none. Old clients send no `task`.
+            let task_hint = str_field(body, "task").unwrap_or_default();
             // A `bundle:` row exists only through `land.enqueue` and its lock. A result never creates one.
             if let (Some(r), Some(s)) = (&specific_ref, &specific_sha)
                 && r.starts_with(BUNDLE_REF_PREFIX)
@@ -582,6 +661,9 @@ pub fn on_op(
                     });
                 row.state = result.clone();
                 row.batch_id = batch_id.clone();
+                if row.task_id.is_empty() {
+                    row.task_id = task_hint.clone();
+                }
                 row.tries = row.tries.saturating_add(1);
                 row.fail_step = fail_step.clone();
                 row.fail_class = fail_class.clone();
@@ -615,7 +697,21 @@ pub fn on_op(
                 ))?;
             }
 
+            // A landed branch closes its delivered task.
+            let mut closed_tasks: Vec<String> = Vec::new();
+            if result == "landed" {
+                for l in &updated_landings {
+                    if let Some(task) = landed_task(ctx.store.connection(), l)?
+                        && !closed_tasks.contains(&task.id)
+                    {
+                        ctx.emit(close_task_msg(&task, l, &ctx.caller.name, now_sec, &ts))?;
+                        closed_tasks.push(task.id);
+                    }
+                }
+            }
+
             out.insert("updated".into(), json!(updated_landings));
+            out.insert("closed_tasks".into(), json!(closed_tasks));
             Ok(out)
         }
         "land.approve" => {

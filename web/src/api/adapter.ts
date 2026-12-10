@@ -80,6 +80,11 @@ function formatClock(raw: unknown): string {
     }
     const tIdx = trimmed.indexOf("T");
     if (tIdx !== -1 && trimmed.length >= tIdx + 9) {
+      // An ISO time (UTC): show it in the viewer's own time zone.
+      const ms = Date.parse(trimmed);
+      if (Number.isFinite(ms)) {
+        return new Date(ms).toLocaleTimeString("en-GB", { hour12: false });
+      }
       return trimmed.slice(tIdx + 1, tIdx + 9);
     }
     return trimmed;

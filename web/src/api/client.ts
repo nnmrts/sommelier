@@ -238,7 +238,9 @@ export function useSommelierData(previewRole: AccessRole) {
           if (typeof frame.id === "number" && typeof frame.kind === "string") {
             const msg: BusMessage = {
               id: frame.id,
-              at: typeof frame.ts === "string" && frame.ts.includes("T") ? frame.ts.slice(11, 19) : "now",
+              at: typeof frame.ts === "string" && Number.isFinite(Date.parse(frame.ts))
+                ? new Date(Date.parse(frame.ts)).toLocaleTimeString("en-GB", { hour12: false })
+                : "now",
               from: typeof frame.from === "string" ? frame.from : "hub",
               role:
                 frame.role === "hub"

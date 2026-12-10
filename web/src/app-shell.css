@@ -290,6 +290,8 @@
   min-height: 0;
   flex: 1;
   overflow: auto;
+  /* Same width on every tab, scrollbar or not, so the layout does not jump when switching. */
+  scrollbar-gutter: stable;
   animation: viewReveal var(--dur-med) var(--ease-out);
 }
 

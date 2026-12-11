@@ -528,7 +528,12 @@ lander_rebase_list() {
         continue ;;
     esac
     git checkout -q -B lander-tmp "$_r" 2>>"$LOG"
-    if git rebase "$REBASED_TIP" >>"$LOG" 2>&1; then
+    # A branch that already holds main plus the batch goes on as it is: a
+    # rebase would flatten its merge commits and replay old conflicts.
+    if git merge-base --is-ancestor "$REBASED_TIP" HEAD; then
+      REBASED_TIP=$(git rev-parse HEAD)
+      REBASED_REFS="$REBASED_REFS $_r"
+    elif git rebase "$REBASED_TIP" >>"$LOG" 2>&1; then
       REBASED_TIP=$(git rev-parse HEAD)
       REBASED_REFS="$REBASED_REFS $_r"
     else
